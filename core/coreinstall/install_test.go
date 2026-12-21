@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -95,7 +96,7 @@ func TestInstallLatestVerifiesAndExtracts(t *testing.T) {
 	if err != nil || string(b) != fakeBinary {
 		t.Errorf("binary content = %q, %v", b, err)
 	}
-	if fi, _ := os.Stat(res.Path); fi.Mode().Perm()&0o100 == 0 {
+	if fi, _ := os.Stat(res.Path); runtime.GOOS != "windows" && fi.Mode().Perm()&0o100 == 0 {
 		t.Errorf("binary not executable: %v", fi.Mode())
 	}
 	entries, _ := os.ReadDir(dir)

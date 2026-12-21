@@ -1,0 +1,446 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"github.com/Rayoung567/primary/core/fetch"
+	"github.com/Rayoung567/primary/core/service"
+)
+
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func printWarnings(w io.Writer, warnings []string) {
+	for _, msg := range warnings {
+		fmt.Fprintln(w, "warning:", msg)
+	}
+}
+
+func (a *app) importCmd() *cobra.Command {
+	var opts service.ImportOptions
+	cmd := &cobra.Command{
+		Use:   "import <name> <url|file>",
+		Short: "Import a subscription from a URL or a local file",
+		Long: `Fetch and parse a subscription and store it as profile <name>. The format
+(base64 URI list or Clash/mihomo YAML) is detected automatically; use --format
+to force one. The first imported profile becomes the active profile.`,
+		Example: "  primary import work https://example.com/sub?token=...\n  primary import local ./nodes.txt",
+		Args:    cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := a.svc.Import(cmd.Context(), args[0], args[1], opts)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			printWarnings(cmd.ErrOrStderr(), p.Subscription.Warnings)
+			fmt.Fprintf(out, "imported %q: %d nodes (%s)\n", p.Name, len(p.Subscription.Nodes), p.Subscription.Format)
+			if u := formatUsage(p.Subscription.Meta); u != "" {
+				fmt.Fprintln(out, u)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&opts.UserAgent, "user-agent", "", "User-Agent for fetching (providers may serve different formats per UA)")
+	cmd.Flags().StringVar(&opts.Format, "format", "", "force a format: clash | base64uri (default: auto-detect)")
+	return cmd
+}
+
+func (a *app) updateCmd() *cobra.Command {
+	var opts service.UpdateOptions
+	cmd := &cobra.Command{
+		Use:   "update [name...]",
+		Short: "Re-fetch subscriptions (all profiles by default)",
+		Long: `Re-fetch subscriptions. A failed update keeps the last good version.
+A running core must be restarted to pick up changes.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			results, err := a.svc.Update(cmd.Context(), args, opts)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			failed := 0
+			for _, r := range results {
+				switch {
+				case r.Skipped:
+					fmt.Fprintf(out, "%s: skipped (imported from a file, no URL)\n", r.Name)
+				case r.Err != nil:
+					failed++
+					fmt.Fprintf(cmd.ErrOrStderr(), "%s: update failed, keeping previous version (%d nodes): %v\n", r.Name, r.Nodes, r.Err)
+				case r.Changed:
+					fmt.Fprintf(out, "%s: updated, %d nodes\n", r.Name, r.Nodes)
+				default:
+					fmt.Fprintf(out, "%s: not modified, %d nodes\n", r.Name, r.Nodes)
+				}
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d of %d updates failed", failed, len(results))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&opts.ViaProxy, "via-proxy", false, "fetch through the running core's local proxy")
+	return cmd
+}
+
+func (a *app) listCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "list [profile]",
+		Short: "List profiles, or the nodes of a profile",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
+			if len(args) == 1 {
+				return a.listNodes(cmd, args[0], asJSON)
+			}
+			profiles, err := a.svc.Store.ListProfiles()
+			if err != nil {
+				return err
+			}
+			st, err := a.svc.Store.LoadState()
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				type row struct {
+					Name      string `json:"name"`
+					Active    bool   `json:"active"`
+					Nodes     int    `json:"nodes"`
+					Format    string `json:"format"`
+					Source    string `json:"source,omitempty"`
+					UpdatedAt string `json:"updated_at"`
+					LastError string `json:"last_error,omitempty"`
+				}
+				rows := []row{}
+				for _, p := range profiles {
+					src := ""
+					if p.URL != "" {
+						src = fetch.RedactURL(p.URL)
+					}
+					rows = append(rows, row{p.Name, p.Name == st.Active, len(p.Subscription.Nodes), p.Subscription.Format, src, p.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"), p.LastError})
+				}
+				return printJSON(out, rows)
+			}
+			if len(profiles) == 0 {
+				fmt.Fprintln(out, "no profiles; import one with `primary import <name> <url>`")
+				return nil
+			}
+			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "\tNAME\tNODES\tFORMAT\tUPDATED\tUSAGE")
+			for _, p := range profiles {
+				mark := ""
+				if p.Name == st.Active {
+					mark = "*"
+				}
+				note := formatUsage(p.Subscription.Meta)
+				if p.LastError != "" {
+					note += " [last update failed]"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", mark, p.Name, len(p.Subscription.Nodes), p.Subscription.Format, formatTime(p.UpdatedAt), note)
+			}
+			return tw.Flush()
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
+}
+
+func (a *app) listNodes(cmd *cobra.Command, profile string, asJSON bool) error {
+	p, err := a.svc.Profile(profile)
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	if asJSON {
+		type row struct {
+			Index    int    `json:"index"`
+			Name     string `json:"name"`
+			Protocol string `json:"protocol"`
+			Server   string `json:"server"`
+			Port     int    `json:"port"`
+			Selected bool   `json:"selected"`
+		}
+		rows := []row{}
+		for i, n := range p.Subscription.Nodes {
+			rows = append(rows, row{i + 1, n.Name, string(n.Protocol), n.Server, n.Port, n.Name == p.Selected})
+		}
+		return printJSON(out, rows)
+	}
+	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "\t#\tNAME\tPROTOCOL\tSERVER")
+	auto := ""
+	if p.Selected == "" || p.Selected == "auto" {
+		auto = "*"
+	}
+	fmt.Fprintf(tw, "%s\t-\tauto (lowest latency)\t\t\n", auto)
+	for i, n := range p.Subscription.Nodes {
+		mark := ""
+		if n.Name == p.Selected {
+			mark = "*"
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s:%d\n", mark, i+1, n.Name, n.Protocol, n.Server, n.Port)
+	}
+	return tw.Flush()
+}
+
+func (a *app) useCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "use <profile>",
+		Short: "Make a profile the active one",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.svc.Use(args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "active profile: %s\n", args[0])
+			return nil
+		},
+	}
+}
+
+func (a *app) removeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "remove <profile>",
+		Aliases: []string{"rm"},
+		Short:   "Delete a profile",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.svc.Remove(args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", args[0])
+			return nil
+		},
+	}
+}
+
+func (a *app) selectCmd() *cobra.Command {
+	var profile string
+	cmd := &cobra.Command{
+		Use:   "select [node]",
+		Short: "Choose the node to use (name, number from `list`, substring, or \"auto\")",
+		Long: `Choose the node used by the selector. Without an argument the nodes of the
+profile are listed. If the core is running with this profile the switch takes
+effect immediately, otherwise on the next start.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return a.listNodes(cmd, profile, false)
+			}
+			node, applied, err := a.svc.Select(cmd.Context(), profile, args[0])
+			if err != nil {
+				return err
+			}
+			if applied {
+				fmt.Fprintf(cmd.OutOrStdout(), "selected %q (applied to the running core)\n", node)
+			} else {
+				fmt.Fprintf(cmd.OutOrStdout(), "selected %q (takes effect on next start)\n", node)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&profile, "profile", "p", "", "profile (default: active)")
+	return cmd
+}
+
+func addRunFlags(cmd *cobra.Command, o *service.RunOptions) {
+	cmd.Flags().StringVarP(&o.Profile, "profile", "p", "", "profile (default: active)")
+	cmd.Flags().StringVar(&o.Core, "core", "", "path to the sing-box binary (default: $PRIMARY_SINGBOX, <home>/bin, PATH)")
+	cmd.Flags().StringVar(&o.ListenAddr, "listen", "", "local proxy listen address (default 127.0.0.1)")
+	cmd.Flags().IntVar(&o.ListenPort, "port", 0, "local HTTP+SOCKS proxy port (default 7890)")
+	cmd.Flags().IntVar(&o.ControllerPort, "controller-port", 0, "local controller API port (default 9090)")
+}
+
+func (a *app) exportCmd() *cobra.Command {
+	var o service.RunOptions
+	var output string
+	cmd := &cobra.Command{
+		Use:   "export",
+		Short: "Print the generated sing-box configuration",
+		Long:  "Compile the profile to a sing-box configuration and print it (or write it with -o). The output contains node credentials.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out, _, err := a.svc.Compile(o)
+			if err != nil {
+				return err
+			}
+			if output == "" || output == "-" {
+				_, err = cmd.OutOrStdout().Write(out.Config)
+				return err
+			}
+			return os.WriteFile(output, out.Config, 0o600)
+		},
+	}
+	addRunFlags(cmd, &o)
+	cmd.Flags().StringVarP(&output, "output", "o", "", "write to a file instead of stdout")
+	return cmd
+}
+
+func describeStart(cmd *cobra.Command, prep *service.Prepared) {
+	out := cmd.OutOrStdout()
+	printWarnings(cmd.ErrOrStderr(), prep.Profile.Subscription.Warnings)
+	printWarnings(cmd.ErrOrStderr(), prep.Warnings)
+	fmt.Fprintf(out, "profile %q, sing-box %s\n", prep.Profile.Name, prep.CoreVersion)
+	fmt.Fprintf(out, "HTTP/SOCKS proxy on %s:%d\n", prep.ListenAddr, prep.ListenPort)
+}
+
+func (a *app) startCmd() *cobra.Command {
+	var o service.RunOptions
+	cmd := &cobra.Command{
+		Use:   "start",
+		Short: "Start sing-box in the background",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			prep, pid, err := a.svc.Start(cmd.Context(), o)
+			if err != nil {
+				return err
+			}
+			describeStart(cmd, prep)
+			fmt.Fprintf(cmd.OutOrStdout(), "started (pid %d); logs: %s\n", pid, a.svc.Store.LogPath())
+			return nil
+		},
+	}
+	addRunFlags(cmd, &o)
+	return cmd
+}
+
+func (a *app) runCmd() *cobra.Command {
+	var o service.RunOptions
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Run sing-box in the foreground (Ctrl-C to stop)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return a.svc.Run(ctx, o, func(p *service.Prepared) { describeStart(cmd, p) }, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	}
+	addRunFlags(cmd, &o)
+	return cmd
+}
+
+func (a *app) stopCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the background sing-box",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			stopped, err := a.svc.Stop()
+			if err != nil {
+				return err
+			}
+			if stopped {
+				fmt.Fprintln(cmd.OutOrStdout(), "stopped")
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), "not running")
+			}
+			return nil
+		},
+	}
+}
+
+func (a *app) restartCmd() *cobra.Command {
+	var o service.RunOptions
+	cmd := &cobra.Command{
+		Use:   "restart",
+		Short: "Restart the background sing-box (e.g. after `update`)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if _, err := a.svc.Stop(); err != nil {
+				return err
+			}
+			prep, pid, err := a.svc.Start(cmd.Context(), o)
+			if err != nil {
+				return err
+			}
+			describeStart(cmd, prep)
+			fmt.Fprintf(cmd.OutOrStdout(), "started (pid %d)\n", pid)
+			return nil
+		},
+	}
+	addRunFlags(cmd, &o)
+	return cmd
+}
+
+func (a *app) statusCmd() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether sing-box is running and which node is in use",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := context.WithCancel(cmd.Context())
+			defer cancel()
+			st, err := a.svc.Status(ctx)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if asJSON {
+				return printJSON(out, st)
+			}
+			if st.Running {
+				fmt.Fprintf(out, "running (pid %d), proxy %s:%d\n", st.PID, st.ListenAddr, st.ListenPort)
+			} else {
+				fmt.Fprintln(out, "not running")
+			}
+			if st.Profile == "" {
+				fmt.Fprintln(out, "no active profile")
+				return nil
+			}
+			fmt.Fprintf(out, "profile: %s (%d nodes)\n", st.Profile, st.Nodes)
+			sel := st.Selected
+			if sel == "" {
+				sel = "auto"
+			}
+			fmt.Fprintf(out, "selection: %s\n", sel)
+			if st.Current != "" {
+				fmt.Fprintf(out, "in use: %s\n", st.Current)
+			}
+			if st.Meta != nil {
+				if u := formatUsage(*st.Meta); u != "" {
+					fmt.Fprintf(out, "subscription: %s\n", u)
+				}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	return cmd
+}
+
+func (a *app) logsCmd() *cobra.Command {
+	var lines int
+	cmd := &cobra.Command{
+		Use:   "logs",
+		Short: "Show the tail of the background sing-box log",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			text, err := a.svc.Logs(lines)
+			if err != nil {
+				return err
+			}
+			if text == "" {
+				return errors.New("no log yet")
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), text)
+			return nil
+		},
+	}
+	cmd.Flags().IntVarP(&lines, "lines", "n", 50, "number of lines")
+	return cmd
+}

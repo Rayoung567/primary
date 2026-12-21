@@ -1,0 +1,168 @@
+{
+  "dns": {
+    "servers": [
+      {
+        "tag": "local",
+        "type": "local"
+      }
+    ]
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "secret": "test-secret"
+    }
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 7890,
+      "tag": "mixed-in",
+      "type": "mixed"
+    }
+  ],
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "tag": "direct",
+      "type": "direct"
+    },
+    {
+      "method": "aes-256-gcm",
+      "password": "test-password",
+      "server": "ss1.example.com",
+      "server_port": 8388,
+      "tag": "Clash SS",
+      "type": "shadowsocks"
+    },
+    {
+      "method": "chacha20-ietf-poly1305",
+      "password": "test-pass",
+      "plugin": "obfs-local",
+      "plugin_opts": "obfs=http;obfs-host=cdn.example.com",
+      "server": "ss2.example.com",
+      "server_port": 8389,
+      "tag": "Clash SS Obfs",
+      "type": "shadowsocks"
+    },
+    {
+      "alter_id": 0,
+      "security": "auto",
+      "server": "vmess1.example.com",
+      "server_port": 443,
+      "tag": "Clash VMess WS",
+      "tls": {
+        "enabled": true,
+        "server_name": "cdn.example.com"
+      },
+      "transport": {
+        "headers": {
+          "Host": "cdn.example.com"
+        },
+        "path": "/ws",
+        "type": "ws"
+      },
+      "type": "vmess",
+      "uuid": "11111111-2222-3333-4444-555555555555"
+    },
+    {
+      "flow": "xtls-rprx-vision",
+      "server": "vless1.example.com",
+      "server_port": 443,
+      "tag": "Clash VLESS Reality",
+      "tls": {
+        "enabled": true,
+        "reality": {
+          "enabled": true,
+          "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
+          "short_id": "abcd1234"
+        },
+        "server_name": "www.example.org",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "type": "vless",
+      "uuid": "11111111-2222-3333-4444-555555555555"
+    },
+    {
+      "password": "trojan-pass",
+      "server": "trojan1.example.com",
+      "server_port": 443,
+      "tag": "Clash Trojan gRPC",
+      "tls": {
+        "enabled": true,
+        "server_name": "trojan1.example.com"
+      },
+      "transport": {
+        "service_name": "svc",
+        "type": "grpc"
+      },
+      "type": "trojan"
+    },
+    {
+      "down_mbps": 200,
+      "obfs": {
+        "password": "obfs-pass",
+        "type": "salamander"
+      },
+      "password": "hy2-pass",
+      "server": "hy2.example.com",
+      "server_port": 443,
+      "tag": "Clash Hy2",
+      "tls": {
+        "enabled": true,
+        "insecure": true,
+        "server_name": "hy2.example.com"
+      },
+      "type": "hysteria2",
+      "up_mbps": 50
+    },
+    {
+      "interval": "3m",
+      "outbounds": [
+        "Clash SS",
+        "Clash SS Obfs",
+        "Clash VMess WS",
+        "Clash VLESS Reality",
+        "Clash Trojan gRPC",
+        "Clash Hy2"
+      ],
+      "tag": "auto",
+      "tolerance": 50,
+      "type": "urltest",
+      "url": "https://www.gstatic.com/generate_204"
+    },
+    {
+      "default": "auto",
+      "outbounds": [
+        "auto",
+        "Clash SS",
+        "Clash SS Obfs",
+        "Clash VMess WS",
+        "Clash VLESS Reality",
+        "Clash Trojan gRPC",
+        "Clash Hy2"
+      ],
+      "tag": "proxy",
+      "type": "selector"
+    }
+  ],
+  "route": {
+    "default_domain_resolver": "local",
+    "final": "proxy",
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ]
+  }
+}

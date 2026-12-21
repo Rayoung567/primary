@@ -1,0 +1,63 @@
+# synthetic test fixture - not real nodes
+mixed-port: 7890
+proxies:
+  - {name: "Clash SS", type: ss, server: ss1.example.com, port: 8388, cipher: aes-256-gcm, password: test-password, udp: true}
+  - name: "Clash SS Obfs"
+    type: ss
+    server: ss2.example.com
+    port: 8389
+    cipher: chacha20-ietf-poly1305
+    password: test-pass
+    plugin: obfs
+    plugin-opts: {mode: http, host: cdn.example.com}
+  - name: "Clash VMess WS"
+    type: vmess
+    server: vmess1.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    alterId: 0
+    cipher: auto
+    tls: true
+    servername: cdn.example.com
+    skip-cert-verify: false
+    network: ws
+    ws-opts:
+      path: /ws
+      headers:
+        Host: cdn.example.com
+  - name: "Clash VLESS Reality"
+    type: vless
+    server: vless1.example.com
+    port: "443"
+    uuid: 11111111-2222-3333-4444-555555555555
+    flow: xtls-rprx-vision
+    tls: true
+    servername: www.example.org
+    client-fingerprint: chrome
+    reality-opts: {public-key: jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0, short-id: abcd1234}
+    network: tcp
+  - name: "Clash Trojan gRPC"
+    type: trojan
+    server: trojan1.example.com
+    port: 443
+    password: trojan-pass
+    sni: trojan1.example.com
+    network: grpc
+    grpc-opts: {grpc-service-name: svc}
+  - name: "Clash Hy2"
+    type: hysteria2
+    server: hy2.example.com
+    port: 443
+    password: hy2-pass
+    sni: hy2.example.com
+    skip-cert-verify: true
+    obfs: salamander
+    obfs-password: obfs-pass
+    up: "50 Mbps"
+    down: "200 Mbps"
+  - {name: "Clash Snell", type: snell, server: snell.example.com, port: 443, psk: x}
+proxy-groups:
+  - {name: Proxy, type: select, proxies: ["Clash SS", "Clash Hy2"]}
+rules:
+  - DOMAIN-SUFFIX,example.com,Proxy
+  - MATCH,Proxy

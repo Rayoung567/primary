@@ -1,0 +1,13 @@
+# synthetic test fixture - not real nodes
+ss://YWVzLTI1Ni1nY206dGVzdC1wYXNzd29yZA==@ss1.example.com:8388#SS%20Basic
+ss://Y2hhY2hhMjAtaWV0Zi1wb2x5MTMwNTp0ZXN0LXBhc3M=@ss2.example.com:8389/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dcdn.example.com#SS%20Obfs
+ss://YWVzLTEyOC1nY206bGVnYWN5LXBhc3NAc3MzLmV4YW1wbGUuY29tOjgzOTA=#SS%20Legacy
+ss://2022-blake3-aes-128-gcm:cGFzc3dvcmQxMjM0NTY3OA%3D%3D@[2001:db8::1]:8388#SS%202022%20IPv6
+vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgV1MgVExTIiwiYWRkIjoidm1lc3MxLmV4YW1wbGUuY29tIiwicG9ydCI6IjQ0MyIsImlkIjoiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1IiwiYWlkIjoiMCIsInNjeSI6ImF1dG8iLCJuZXQiOiJ3cyIsInR5cGUiOiJub25lIiwiaG9zdCI6ImNkbi5leGFtcGxlLmNvbSIsInBhdGgiOiIvd3M/ZWQ9MjA0OCIsInRscyI6InRscyIsInNuaSI6ImNkbi5leGFtcGxlLmNvbSIsImFscG4iOiJoMixodHRwLzEuMSIsImZwIjoiY2hyb21lIn0=
+vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgZ1JQQyIsImFkZCI6InZtZXNzMi5leGFtcGxlLmNvbSIsInBvcnQiOjg0NDMsImlkIjoiMTExMTExMTEtMjIyMi0zMzMzLTQ0NDQtNTU1NTU1NTU1NTU1IiwiYWlkIjowLCJuZXQiOiJncnBjIiwicGF0aCI6InN2YyIsInRscyI6InRscyJ9
+vless://11111111-2222-3333-4444-555555555555@vless1.example.com:443?encryption=none&security=reality&sni=www.example.org&fp=chrome&pbk=jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0&sid=abcd1234&type=tcp&flow=xtls-rprx-vision#VLESS%20Reality
+vless://11111111-2222-3333-4444-555555555555@vless2.example.com:443?encryption=none&security=tls&sni=vless2.example.com&type=ws&host=vless2.example.com&path=%2Fvl#VLESS%20WS
+trojan://trojan-pass%2Fx@trojan1.example.com:443?security=tls&sni=trojan1.example.com&type=ws&host=trojan1.example.com&path=%2Ftr&alpn=h2%2Chttp%2F1.1#Trojan%20WS
+hysteria2://hy2-pass@hy2.example.com:443?sni=hy2.example.com&insecure=1&obfs=salamander&obfs-password=obfs-pass#Hysteria2
+ssr://c3NyLmV4YW1wbGUuY29tOjQ0MzphdXRoX2FlczEyOF9tZDU6YWVzLTI1Ni1jZmI6dGxzMS4yX3RpY2tldF9hdXRoOmMzTnlMWEJoYzNNLw
+tuic://11111111-2222-3333-4444-555555555555:tuic-pass@tuic.example.com:443?congestion_control=bbr#TUIC

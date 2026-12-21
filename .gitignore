@@ -1,0 +1,9 @@
+/primary
+/primary.exe
+/dist/
+*.test
+*.out
+.idea/
+.vscode/
+node_modules/
+.DS_Store

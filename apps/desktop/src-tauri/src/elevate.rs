@@ -60,13 +60,10 @@ pub fn plan(
     program: &Path,
     args: &[String],
 ) -> Result<Plan, String> {
-    if os != Os::Windows && !program.is_absolute() {
-        return Err(format!(
-            "cannot elevate {}: the path is not absolute",
-            program.display()
-        ));
-    }
     let prog = program.to_string_lossy().into_owned();
+    if os != Os::Windows && !prog.starts_with('/') {
+        return Err(format!("cannot elevate {prog}: the path is not absolute"));
+    }
 
     if os != Os::Windows {
         if let Some(prefix) = override_prefix.map(str::trim).filter(|p| !p.is_empty()) {

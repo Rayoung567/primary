@@ -28,7 +28,7 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "licenseFile": "../../LICENSE",
+    "licenseFile": "../../../LICENSE",
     "externalBin": ["binaries/primary"],
     "icon": [
       "icons/32x32.png",

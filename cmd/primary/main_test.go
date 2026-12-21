@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,8 @@ func TestFormatUsage(t *testing.T) {
 func TestCLISettingsAndJSONOutputs(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
 	out, err := runCLI(t, home, "settings", "--json")
-	if err != nil || !strings.Contains(out, `"mode": "proxy"`) || !strings.Contains(out, `"auto_update_hours": 12`) || !strings.Contains(out, home) {
+	quotedHome, _ := json.Marshal(home)
+	if err != nil || !strings.Contains(out, `"mode": "proxy"`) || !strings.Contains(out, `"auto_update_hours": 12`) || !strings.Contains(out, string(quotedHome)) {
 		t.Fatalf("settings defaults: %q, %v", out, err)
 	}
 	if out, err = runCLI(t, home, "settings", "--mode", "system", "--auto-update-hours", "0", "--close-to-tray=false"); err != nil || !strings.Contains(out, "mode: system") || !strings.Contains(out, "close-to-tray: false") {

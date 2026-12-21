@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Rayoung567/primary/core/runner"
 	"github.com/Rayoung567/primary/core/storage"
 	"github.com/Rayoung567/primary/core/sysproxy"
 )
@@ -53,6 +52,9 @@ func (s *Service) EnableSystemProxy(host string, port int) error {
 			return werr
 		}
 	}
+	if err == nil {
+		s.ensureSupervisor()
+	}
 	return err
 }
 
@@ -77,7 +79,10 @@ func (s *Service) RestoreSystemProxy() (bool, error) {
 	if err := mgr.Restore(rec.Snapshot); err != nil {
 		return false, err
 	}
-	return true, os.Remove(s.sysProxyPath())
+	if err := os.Remove(s.sysProxyPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return true, err
+	}
+	return true, nil
 }
 
 // cleanupStaleSystemProxy restores leftover system proxy settings when the
@@ -86,7 +91,5 @@ func (s *Service) cleanupStaleSystemProxy() {
 	if !s.SystemProxyActive() {
 		return
 	}
-	if run, _ := runner.Running(s.Store.PIDPath()); run == nil {
-		_, _ = s.RestoreSystemProxy()
-	}
+	_, _ = s.repairLeftovers()
 }

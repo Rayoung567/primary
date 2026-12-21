@@ -15,6 +15,9 @@ pub const TRAY_ID: &str = "main";
 pub const EVENT_CHANGED: &str = "primary://changed";
 /// Event carrying an error message from an action started in the tray.
 pub const EVENT_ERROR: &str = "primary://error";
+/// Sent when the core died on its own; the payload says whether the system
+/// proxy was put back.
+pub const EVENT_CORE_EXITED: &str = "primary://core-exited";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -254,6 +257,11 @@ fn apply(app: &AppHandle, st: &Status) {
 /// the core is not running the saved mode is shown instead.
 pub fn sync(app: &AppHandle) {
     if let Ok(mut st) = ops::status() {
+        if let Some(exit) = ops::take_new_exit(&st) {
+            show_window(app);
+            let _ = app.emit(EVENT_CORE_EXITED, exit);
+            let _ = app.emit(EVENT_CHANGED, ());
+        }
         if !st.running {
             if let Ok(s) = ops::load_settings() {
                 st.tun = s.mode == MODE_TUN;

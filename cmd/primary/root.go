@@ -9,6 +9,11 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// watchCore makes `start --system-proxy` launch the background watcher that
+// restores the system proxy if the core dies. main turns it on; tests leave
+// it off because their executable is not primary.
+var watchCore bool
+
 type app struct {
 	home string
 	svc  *service.Service
@@ -37,6 +42,9 @@ or point to your own with --core or PRIMARY_SINGBOX.`,
 			if err != nil {
 				return err
 			}
+			if watchCore {
+				svc.SpawnSupervisor = svc.SpawnSupervisorProcess
+			}
 			a.svc = svc
 			return nil
 		},
@@ -44,7 +52,7 @@ or point to your own with --core or PRIMARY_SINGBOX.`,
 	root.PersistentFlags().StringVar(&a.home, "home", "", "data directory (default: $PRIMARY_HOME or the user config dir)")
 	root.AddCommand(
 		a.importCmd(), a.updateCmd(), a.listCmd(), a.useCmd(), a.removeCmd(), a.selectCmd(),
-		a.exportCmd(), a.coreCmd(), a.settingsCmd(), a.sysproxyCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.logsCmd(),
+		a.exportCmd(), a.coreCmd(), a.settingsCmd(), a.sysproxyCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.superviseCmd(), a.logsCmd(),
 		versionCmd(),
 	)
 	return root

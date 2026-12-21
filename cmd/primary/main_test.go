@@ -119,3 +119,27 @@ func TestCLISettingsAndJSONOutputs(t *testing.T) {
 		t.Fatalf("update --json: %q, %v", out, err)
 	}
 }
+
+func TestStatusReportsAProxyLeftByADeadCore(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	if _, err := runCLI(t, home, "settings", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	// What `start --system-proxy` leaves behind when the core is killed.
+	run := filepath.Join(home, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(run, "sysproxy.json"), []byte(`{"mechanism":"x","snapshot":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCLI(t, home, "status")
+	if err != nil || !strings.Contains(out, "not running") || !strings.Contains(out, "exited unexpectedly") || !strings.Contains(out, "WARNING") || !strings.Contains(out, "status --repair") {
+		t.Fatalf("status = %q, %v", out, err)
+	}
+	out, err = runCLI(t, home, "status", "--json")
+	if err != nil || !strings.Contains(out, `"stale_proxy": true`) || !strings.Contains(out, `"core_exited"`) {
+		t.Fatalf("status --json = %q, %v", out, err)
+	}
+}

@@ -72,6 +72,7 @@ apps/desktop/      桌面应用(Tauri v2 + React/TS),以 sidecar 方式调用 `p
 ## 流量接管与清理
 
 - **系统代理**:启用前保存原设置到 `run/sysproxy.json`;`stop`、前台 `run` 退出时恢复。若上次异常退出(核心已不在运行),下次 `start`/`run` 会先自动恢复残留设置;也可手动 `primary sysproxy off`。
+- **核心意外退出**:`start --system-proxy` 同时拉起一个隐藏的看护进程(`primary supervise`),核心被杀或崩溃时它会立刻恢复系统代理并留下 `run/exited.json`;用户主动 `stop` 时先写 `run/stopping` 标记,看护进程据此不会误判。没有看护进程时(如重启电脑、看护进程被结束)`primary status` 会报告“代理仍指向已退出的核心”,`status --repair`、`stop`、下次 `start` 都会恢复。桌面应用每次读取状态都带 `--repair`,所以也会自动恢复并显示提示,启动时同样做一次。
 - **TUN**:`--tun` 在 `mixed` 入站之外增加 `tun` 入站(`auto_route` + `strict_route`),应用 DNS 通过代理(DoH),代理服务器自身域名用本地解析器,避免回环。需要管理员权限:Unix 上提前检测 root 并给出 `sudo` 提示;以 sudo 运行时请带上同一个 `--home`。TUN 与 `--system-proxy` 互斥。
 - 平台说明:系统代理在 Linux 仅支持 GNOME 系桌面(gsettings),其他桌面请手动指向本地端口;macOS 对所有启用的网络服务生效;Windows 修改当前用户的 Internet 设置。
 - 核心下载只接受 HTTPS,校验 Release 随附的 SHA-256(或 `--sha256` 指定值),只读取压缩包内的 `sing-box` 可执行文件,不按压缩包路径写文件。

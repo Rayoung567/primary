@@ -227,6 +227,51 @@ describe("desktop app", () => {
     });
   });
 
+  describe("core that died", () => {
+    async function connectWithSystemProxy(user: ReturnType<typeof userEvent.setup>) {
+      await importSample(user);
+      await user.click(screen.getByRole("button", { name: "连接" }));
+      await user.click(await screen.findByRole("switch", { name: "系统代理" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "系统代理" })).toHaveAttribute("aria-checked", "true"));
+      await user.click(screen.getByTestId("toggle-connection"));
+      await waitFor(() => expect(screen.getByTestId("status-text")).toHaveTextContent("已连接"));
+    }
+
+    it("says so when the core died and the proxy was put back, and can be dismissed", async () => {
+      const { user, backend } = setup();
+      await connectWithSystemProxy(user);
+      act(() => backend.killCore(true));
+      const banner = await screen.findByTestId("core-exited");
+      expect(banner).toHaveTextContent("核心意外退出了");
+      expect(banner).toHaveTextContent("系统代理已自动恢复");
+      expect(screen.getByTestId("status-text")).toHaveTextContent("未连接");
+      await user.click(within(banner).getByRole("button", { name: "知道了" }));
+      expect(screen.queryByTestId("core-exited")).not.toBeInTheDocument();
+    });
+
+    it("offers to restore the network when the proxy is still broken", async () => {
+      const { user, backend } = setup();
+      await connectWithSystemProxy(user);
+      act(() => backend.killCore(false));
+      expect(await screen.findByRole("alert")).toHaveTextContent("网络可能无法使用");
+      await user.click(screen.getByTestId("restore-network"));
+      await waitFor(() => expect(screen.queryByTestId("core-exited")).not.toBeInTheDocument());
+    });
+
+    it("shows the message in English too", async () => {
+      const { user, backend } = setup(createMockBackend(), "en");
+      await user.click(await screen.findByRole("button", { name: "Subscriptions" }));
+      await user.type(await screen.findByLabelText("Subscription URL"), "https://sub.example.com/api?token=secret");
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      await screen.findByText(/Imported “sub.example.com”/, { selector: "div" });
+      await user.click(screen.getByRole("button", { name: "Connect" }));
+      await user.click(await screen.findByTestId("toggle-connection"));
+      await waitFor(() => expect(screen.getByTestId("status-text")).toHaveTextContent("Connected"));
+      act(() => backend.killCore(true));
+      expect(await screen.findByTestId("core-exited")).toHaveTextContent("stopped unexpectedly");
+    });
+  });
+
   describe("native events", () => {
     it("refreshes when the tray or the scheduler changed something", async () => {
       const { user, backend } = setup();

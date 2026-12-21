@@ -43,6 +43,8 @@ primary restart                 # 更新后应用
 primary stop
 ```
 
+核心意外退出(被杀、崩溃)时系统代理会被自动恢复;`status` 会提示“核心已意外退出”,若代理仍残留可用 `status --repair` 或 `stop` 恢复。
+
 其他命令:`run`(前台运行)、`export`(输出 sing-box 配置,或 `--format primary`)、`sysproxy on|off`、`core info`、`use`、`remove`、`logs`、`version`。`list` 与 `status` 支持 `--json`。
 
 数据目录:用户配置目录下的 `primary/`(Linux:`~/.config/primary`),可用 `--home` 或 `PRIMARY_HOME` 覆盖。订阅文件以 `0600` 权限保存,因为其中含有访问令牌与节点凭据。

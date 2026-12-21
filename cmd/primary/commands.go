@@ -426,21 +426,33 @@ func (a *app) restartCmd() *cobra.Command {
 }
 
 func (a *app) statusCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, repair bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show whether sing-box is running and which node is in use",
-		Args:  cobra.NoArgs,
+		Long: `Shows whether the background core is running.
+
+If the core died while the system proxy was on, the proxy still points at the
+dead core and the internet is broken; status says so. Add --repair (or run
+"primary stop" / "primary sysproxy off") to put the original settings back.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
+			var repairErr error
+			if repair {
+				_, repairErr = a.svc.Repair()
+			}
 			st, err := a.svc.Status(ctx)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return printJSON(out, st)
+				if err := printJSON(out, st); err != nil {
+					return err
+				}
+				return repairErr
 			}
 			if st.Running {
 				fmt.Fprintf(out, "running (pid %d), proxy %s:%d\n", st.PID, st.ListenAddr, st.ListenPort)
@@ -454,6 +466,10 @@ func (a *app) statusCmd() *cobra.Command {
 				}
 			} else {
 				fmt.Fprintln(out, "not running")
+				describeExit(cmd, st)
+			}
+			if repairErr != nil {
+				return repairErr
 			}
 			if st.Profile == "" {
 				fmt.Fprintln(out, "no active profile")
@@ -477,7 +493,37 @@ func (a *app) statusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	cmd.Flags().BoolVar(&repair, "repair", false, "restore the system proxy if a dead core left it switched on")
 	return cmd
+}
+
+func describeExit(cmd *cobra.Command, st *service.Status) {
+	out := cmd.OutOrStdout()
+	if st.CoreExited != nil {
+		fmt.Fprintf(out, "the core exited unexpectedly (noticed %s)\n", st.CoreExited.At.Local().Format("2006-01-02 15:04:05"))
+	}
+	switch {
+	case st.StaleProxy:
+		fmt.Fprintln(out, "WARNING: the system proxy still points at the dead core, so the internet is broken.")
+		fmt.Fprintln(out, "Fix it with: primary status --repair   (or: primary sysproxy off / primary stop)")
+	case st.CoreExited != nil && st.CoreExited.ProxyRestored:
+		fmt.Fprintln(out, "the system proxy was restored to its original settings")
+	}
+}
+
+func (a *app) superviseCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "supervise",
+		Short:  "Watch the background core and restore the system proxy if it dies",
+		Long:   "Started automatically by `start --system-proxy`; not meant to be run by hand.",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return a.svc.Supervise(ctx, service.SuperviseInterval)
+		},
+	}
 }
 
 func (a *app) logsCmd() *cobra.Command {

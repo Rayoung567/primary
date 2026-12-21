@@ -40,7 +40,7 @@ async fn list_nodes(profile: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn status() -> Result<String, String> {
-    blocking(|| cli::run(&["status", "--json"])).await
+    blocking(|| cli::run(&["status", "--json", "--repair"])).await
 }
 
 #[tauri::command]
@@ -205,6 +205,7 @@ pub fn run() {
             if let Err(e) = tray::create(app.handle()) {
                 eprintln!("tray icon unavailable: {e}");
             }
+            std::thread::spawn(ops::recover_on_launch);
             start_background(app.handle().clone());
             Ok(())
         })

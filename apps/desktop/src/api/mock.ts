@@ -1,4 +1,4 @@
-import type { Backend, CoreInfo, Mode, NodeRow, Profile, Settings, Status } from "./types";
+import type { Backend, CoreExit, CoreInfo, Mode, NodeRow, Profile, Settings, Status } from "./types";
 
 interface MockProfile {
   name: string;
@@ -37,6 +37,8 @@ export interface MockBackend extends Backend {
   /** Simulates a native-side change (tray action, scheduled update). */
   emitChanged(): void;
   emitError(message: string): void;
+  /** Simulates the core dying while connected; the proxy is or is not put back. */
+  killCore(proxyRestored?: boolean): void;
   readonly calls: { installCore: number; setLanguage: string[] };
   readonly settings: Settings;
 }
@@ -48,6 +50,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   let running = false;
   const log: string[] = [];
   let mode: Mode = "proxy";
+  let exited: CoreExit | undefined;
+  let staleProxy = false;
   const settings: Settings = { mode: "proxy", auto_update_hours: 12, close_to_tray: true };
   let coreInstalled = !options.coreMissing;
   const calls = { installCore: 0, setLanguage: [] as string[] };
@@ -74,6 +78,13 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
     emitError(message) {
       errored.forEach((cb) => cb(message));
+    },
+    killCore(proxyRestored = true) {
+      if (!running) return;
+      staleProxy = !proxyRestored && mode === "system";
+      running = false;
+      exited = { at: new Date().toISOString(), proxy_restored: proxyRestored };
+      changed.forEach((cb) => cb());
     },
     onChanged(cb) {
       changed.add(cb);
@@ -144,7 +155,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         nodes: p?.nodes.length ?? 0,
         log_path: "/tmp/primary/sing-box.log",
         tun: running && mode === "tun",
-        system_proxy: running && mode === "system",
+        system_proxy: running ? mode === "system" : staleProxy,
+        stale_proxy: staleProxy || undefined,
+        core_exited: running ? undefined : exited,
       };
     },
     async importProfile(name, url) {
@@ -186,6 +199,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       if (running) throw new Error("core is already running");
       if (!active) throw new Error("no profile imported yet");
       running = true;
+      exited = undefined;
+      staleProxy = false;
       mode = settings.mode;
       log.push(`${stamp()} INFO sing-box started`, `${stamp()} INFO inbound/mixed[mixed-in]: tcp server started at 127.0.0.1:7890`);
     },
@@ -193,6 +208,8 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       await wait();
       if (running) log.push(`${stamp()} INFO sing-box stopped`);
       running = false;
+      exited = undefined;
+      staleProxy = false;
     },
     async restart() {
       await wait();

@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::settings::{self, Settings, MODE_SYSTEM, MODE_TUN};
 use crate::{cli, elevate};
@@ -31,6 +31,17 @@ pub struct Status {
     pub profile: Option<String>,
     #[serde(default)]
     pub current: Option<String>,
+    /// The core went away without the user disconnecting.
+    #[serde(default)]
+    pub core_exited: Option<CoreExit>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CoreExit {
+    #[serde(default)]
+    pub at: String,
+    #[serde(default)]
+    pub proxy_restored: bool,
 }
 
 impl Status {
@@ -39,9 +50,45 @@ impl Status {
     }
 }
 
+/// Reads the state from the CLI. `--repair` also puts the system proxy back
+/// when the core died and left it switched on, so every look at the status
+/// heals a broken connection.
 pub fn status() -> Result<Status, String> {
-    let out = cli::run(&["status", "--json"])?;
+    let out = cli::run(&["status", "--json", "--repair"])?;
     serde_json::from_str(&out).map_err(|e| format!("unreadable status: {e}"))
+}
+
+/// The unexpected exit last reported to the user, so each one is announced
+/// once.
+static LAST_EXIT: Mutex<Option<String>> = Mutex::new(None);
+
+/// True when `st` carries an exit that is not the `last` announced one.
+pub fn is_new_exit(last: Option<&str>, st: &Status) -> bool {
+    match &st.core_exited {
+        Some(e) if !st.running => last != Some(e.at.as_str()),
+        _ => false,
+    }
+}
+
+/// Returns the unexpected exit in `st` if it has not been announced yet.
+pub fn take_new_exit(st: &Status) -> Option<CoreExit> {
+    let mut last = LAST_EXIT.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_new_exit(last.as_deref(), st) {
+        return None;
+    }
+    let e = st.core_exited.clone()?;
+    *last = Some(e.at.clone());
+    Some(e)
+}
+
+/// Run once at launch: puts the system proxy back if the previous session (or
+/// the core) died and left it on, without announcing an old exit as news.
+pub fn recover_on_launch() {
+    if let Ok(st) = status() {
+        if let Some(e) = &st.core_exited {
+            *LAST_EXIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.at.clone());
+        }
+    }
 }
 
 pub fn load_settings() -> Result<Settings, String> {
@@ -251,6 +298,40 @@ pub fn scheduled_update() -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn exited(at: &str, running: bool) -> Status {
+        Status {
+            running,
+            core_exited: Some(CoreExit {
+                at: at.into(),
+                proxy_restored: true,
+            }),
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn an_exit_is_announced_once() {
+        assert!(!is_new_exit(None, &Status::default()));
+        assert!(is_new_exit(None, &exited("t1", false)));
+        assert!(!is_new_exit(Some("t1"), &exited("t1", false)));
+        assert!(is_new_exit(Some("t1"), &exited("t2", false)));
+        assert!(!is_new_exit(None, &exited("t1", true)));
+    }
+
+    #[test]
+    fn status_reads_a_dead_core_report() {
+        let st: Status = serde_json::from_str(
+            r#"{"running":false,"system_proxy":true,"stale_proxy":true,"core_exited":{"at":"2026-12-21T14:00:00Z","proxy_restored":false}}"#,
+        )
+        .unwrap();
+        assert!(!st.running && st.system_proxy);
+        let e = st.core_exited.unwrap();
+        assert_eq!(e.at, "2026-12-21T14:00:00Z");
+        assert!(!e.proxy_restored);
+        let none: Status = serde_json::from_str(r#"{"running":true}"#).unwrap();
+        assert!(none.core_exited.is_none());
+    }
 
     #[test]
     fn mode_changes_on_a_running_core() {

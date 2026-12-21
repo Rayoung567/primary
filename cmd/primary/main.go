@@ -8,6 +8,7 @@ import (
 )
 
 func main() {
+	watchCore = true
 	if err := newRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

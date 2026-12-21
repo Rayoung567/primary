@@ -43,6 +43,8 @@ primary restart                 # apply the update
 primary stop
 ```
 
+If the core dies (killed, crashed) while the system proxy is on, the proxy is restored automatically; `status` reports "the core exited unexpectedly", and `status --repair` or `stop` restores it if anything was left behind.
+
 More commands: `run` (foreground), `export` (print the sing-box config, or `--format primary`), `sysproxy on|off`, `core info`, `use`, `remove`, `logs`, `version`. `list` and `status` accept `--json`.
 
 Data directory: `primary/` under the user config dir (Linux: `~/.config/primary`); override with `--home` or `PRIMARY_HOME`. Profile files are written with mode `0600` because they contain access tokens and node credentials.

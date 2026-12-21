@@ -8,12 +8,15 @@ import type { Controller } from "../useController";
 export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile(): void }) {
   const { t, lang } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [dismissedExit, setDismissedExit] = useState("");
   const { status, active, busy } = c;
   const running = status?.running ?? false;
   const transitioning = busy === "connecting" || busy === "disconnecting";
   const coreBusy = c.coreState === "checking" || c.coreState === "installing";
   const modeBusy = busy === "mode";
   const state = busy === "connecting" ? "connecting" : busy === "disconnecting" ? "disconnecting" : running ? "connected" : "disconnected";
+  const exit = !running && !transitioning ? status?.core_exited : undefined;
+  const exitFixed = exit?.proxy_restored === true && !status?.stale_proxy;
   const proxy = status ? `${status.listen_addr}:${status.listen_port}` : "127.0.0.1:7890";
 
   const copy = async () => {
@@ -69,6 +72,24 @@ export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile()
         )}
       </section>
 
+      {exit && (exitFixed ? dismissedExit !== exit.at : true) && (
+        <div className={`banner ${exitFixed ? "" : "error"}`} role={exitFixed ? "status" : "alert"} data-testid="core-exited">
+          <AlertCircle size={18} />
+          <div className="banner-text">
+            <strong>{t("connect.exited")}</strong>
+            <div className="small-text">{exitFixed ? t("connect.exitedRestored") : t("connect.exitedBroken")}</div>
+          </div>
+          {exitFixed ? (
+            <button className="btn small" onClick={() => setDismissedExit(exit.at)}>
+              {t("connect.dismiss")}
+            </button>
+          ) : (
+            <button className="btn small primary" data-testid="restore-network" onClick={() => void c.disconnect()}>
+              {t("connect.restoreNetwork")}
+            </button>
+          )}
+        </div>
+      )}
       {c.coreState === "installing" && (
         <div className="banner" role="status" data-testid="core-installing">
           <Loader2 size={18} className="spin" />

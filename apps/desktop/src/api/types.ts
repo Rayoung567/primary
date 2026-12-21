@@ -40,6 +40,17 @@ export interface Status {
   /** How traffic is captured while running. */
   tun?: boolean;
   system_proxy?: boolean;
+  /** The system proxy still points at a core that is gone (internet broken). */
+  stale_proxy?: boolean;
+  /** Set when the core went away without the user disconnecting. */
+  core_exited?: CoreExit;
+}
+
+export interface CoreExit {
+  /** ISO timestamp of when the exit was noticed. */
+  at: string;
+  /** The original system proxy settings are back. */
+  proxy_restored: boolean;
 }
 
 /** proxy = local port only, system = OS proxy settings, tun = whole system. */

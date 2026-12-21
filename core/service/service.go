@@ -36,6 +36,9 @@ const (
 // Service is the facade over storage, fetching, compiling and running.
 type Service struct {
 	Store *storage.Store
+	// SpawnSupervisor, when set, starts the watcher that restores the system
+	// proxy if the background core dies. The command line front end sets it.
+	SpawnSupervisor func() error
 }
 
 // New opens the data directory (empty means the default location).
@@ -561,10 +564,12 @@ func (s *Service) Start(ctx context.Context, opts RunOptions) (prep *Prepared, p
 		return nil, 0, fmt.Errorf("%w (pid %d)", ErrAlreadyRunning, run.PID)
 	}
 	s.cleanupStaleSystemProxy()
+	_ = os.Remove(s.stoppingPath())
 	prep, err = s.Prepare(ctx, opts)
 	if err != nil {
 		return nil, 0, err
 	}
+	s.clearExitState()
 	pid, err = prep.Core.Start(prep.ConfigPath, s.Store.LogPath(), s.Store.PIDPath())
 	if err != nil {
 		return nil, 0, err
@@ -606,11 +611,18 @@ func (s *Service) Run(ctx context.Context, opts RunOptions, prepared func(*Prepa
 // this tool had changed them; false means there was nothing to stop.
 func (s *Service) Stop() (bool, error) {
 	defer s.handBackOwnership()
+	// Tell the watcher this is deliberate before the core goes away.
+	_ = os.WriteFile(s.stoppingPath(), nil, 0o600)
 	stopped, err := runner.Stop(s.Store.PIDPath(), 10*time.Second)
 	restored, rerr := s.RestoreSystemProxy()
 	if err == nil && rerr != nil {
 		err = fmt.Errorf("restoring system proxy: %w", rerr)
 	}
+	s.waitSupervisorGone(3 * time.Second)
+	if !s.supervisorRunning() {
+		_ = os.Remove(s.stoppingPath())
+	}
+	s.clearExitState()
 	return stopped || restored, err
 }
 
@@ -631,6 +643,11 @@ type Status struct {
 	// Tun and SystemProxy report how traffic is captured.
 	Tun         bool `json:"tun"`
 	SystemProxy bool `json:"system_proxy"`
+	// StaleProxy means the system proxy still points at a core that is no
+	// longer running, so the internet is broken until it is restored.
+	StaleProxy bool `json:"stale_proxy,omitempty"`
+	// CoreExited is set when the core went away without `stop`.
+	CoreExited *ExitNote `json:"core_exited,omitempty"`
 }
 
 // Status reports the current state.
@@ -654,9 +671,18 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			out.Nodes = len(p.Subscription.Nodes)
 		}
 	}
+	prev, _ := runner.ReadPID(s.Store.PIDPath())
 	run, err := runner.Running(s.Store.PIDPath())
 	if err != nil {
 		return nil, err
+	}
+	if run == nil {
+		_, markerErr := os.Stat(s.stoppingPath())
+		if markerErr != nil && (prev != nil || out.SystemProxy) {
+			s.noteExit()
+		}
+		out.StaleProxy = out.SystemProxy
+		out.CoreExited = s.loadExitNote()
 	}
 	if run != nil {
 		out.Running, out.PID = true, run.PID

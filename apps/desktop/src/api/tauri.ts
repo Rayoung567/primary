@@ -1,5 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Backend, NodeRow, Profile, Status } from "./types";
+import { listen } from "@tauri-apps/api/event";
+import type { Backend, CoreInfo, NodeRow, Profile, Settings, Status } from "./types";
+
+function subscribe<T>(event: string, cb: (payload: T) => void): () => void {
+  let stop: (() => void) | undefined;
+  let cancelled = false;
+  void listen<T>(event, (e) => cb(e.payload)).then((un) => {
+    if (cancelled) un();
+    else stop = un;
+  });
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
 
 async function call(cmd: string, args?: Record<string, unknown>): Promise<string> {
   try {
@@ -50,6 +64,30 @@ export function createTauriBackend(): Backend {
     },
     logs(lines) {
       return call("logs", { lines });
+    },
+    async getSettings() {
+      return parse<Settings>(await call("get_settings"));
+    },
+    async setMode(mode) {
+      await call("set_mode", { mode });
+    },
+    async setPreferences(p) {
+      await call("set_preferences", { autoUpdateHours: p.autoUpdateHours, closeToTray: p.closeToTray });
+    },
+    async coreInfo() {
+      return parse<CoreInfo>(await call("core_info"));
+    },
+    async installCore() {
+      await call("core_install");
+    },
+    setLanguage(lang) {
+      void invoke("set_language", { lang }).catch(() => undefined);
+    },
+    onChanged(cb) {
+      return subscribe<null>("primary://changed", () => cb());
+    },
+    onError(cb) {
+      return subscribe<string>("primary://error", cb);
     },
   };
 }

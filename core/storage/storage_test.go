@@ -92,3 +92,35 @@ func TestDefaultDirEnv(t *testing.T) {
 		t.Errorf("dir = %q", d)
 	}
 }
+
+func TestSettingsDefaultsAndRoundTrip(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadSettings()
+	if err != nil || *got != DefaultSettings() {
+		t.Fatalf("defaults = %+v, %v", got, err)
+	}
+	got.Mode, got.AutoUpdateHours = ModeTun, 0
+	if err := s.SaveSettings(got); err != nil {
+		t.Fatal(err)
+	}
+	back, err := s.LoadSettings()
+	if err != nil || back.Mode != ModeTun || back.AutoUpdateHours != 0 || !back.CloseToTray {
+		t.Fatalf("round trip = %+v, %v", back, err)
+	}
+	for _, bad := range []Settings{{Mode: "vpn"}, {Mode: ModeProxy, AutoUpdateHours: -1}, {Mode: ModeProxy, AutoUpdateHours: 100000}} {
+		if err := s.SaveSettings(&bad); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	// A hand-edited file with only some keys keeps the other defaults.
+	if err := os.WriteFile(filepath.Join(s.Dir, "settings.json"), []byte(`{"mode":"system"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	partial, err := s.LoadSettings()
+	if err != nil || partial.Mode != ModeSystem || partial.AutoUpdateHours != DefaultAutoUpdateHours {
+		t.Errorf("partial = %+v, %v", partial, err)
+	}
+}

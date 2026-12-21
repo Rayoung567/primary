@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,58 @@ func TestCLIOtherFormatsAndOwnFormatExport(t *testing.T) {
 func TestFormatUsage(t *testing.T) {
 	if got := formatBytes(1536); got != "1.5 KiB" {
 		t.Errorf("formatBytes = %q", got)
+	}
+}
+
+func TestCLISettingsAndJSONOutputs(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	out, err := runCLI(t, home, "settings", "--json")
+	quotedHome, _ := json.Marshal(home)
+	if err != nil || !strings.Contains(out, `"mode": "proxy"`) || !strings.Contains(out, `"auto_update_hours": 12`) || !strings.Contains(out, string(quotedHome)) {
+		t.Fatalf("settings defaults: %q, %v", out, err)
+	}
+	if out, err = runCLI(t, home, "settings", "--mode", "system", "--auto-update-hours", "0", "--close-to-tray=false"); err != nil || !strings.Contains(out, "mode: system") || !strings.Contains(out, "close-to-tray: false") {
+		t.Fatalf("settings set: %q, %v", out, err)
+	}
+	if _, err = runCLI(t, home, "settings", "--mode", "bogus"); err == nil {
+		t.Error("invalid mode accepted")
+	}
+
+	out, err = runCLI(t, home, "core", "info", "--json", "--core", filepath.Join(home, "missing"))
+	if err != nil || !strings.Contains(out, `"installed": false`) {
+		t.Fatalf("core info for a missing core: %q, %v", out, err)
+	}
+
+	fixture := filepath.Join("..", "..", "testdata", "subscriptions", "uri-list.b64")
+	if _, err = runCLI(t, home, "import", "demo", fixture); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runCLI(t, home, "update", "--json", "--if-older", "1h")
+	if err != nil || !strings.Contains(out, `"name": "demo"`) || !strings.Contains(out, `"skipped": true`) {
+		t.Fatalf("update --json: %q, %v", out, err)
+	}
+}
+
+func TestStatusReportsAProxyLeftByADeadCore(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	if _, err := runCLI(t, home, "settings", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	// What `start --system-proxy` leaves behind when the core is killed.
+	run := filepath.Join(home, "run")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(run, "sysproxy.json"), []byte(`{"mechanism":"x","snapshot":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCLI(t, home, "status")
+	if err != nil || !strings.Contains(out, "not running") || !strings.Contains(out, "exited unexpectedly") || !strings.Contains(out, "WARNING") || !strings.Contains(out, "status --repair") {
+		t.Fatalf("status = %q, %v", out, err)
+	}
+	out, err = runCLI(t, home, "status", "--json")
+	if err != nil || !strings.Contains(out, `"stale_proxy": true`) || !strings.Contains(out, `"core_exited"`) {
+		t.Fatalf("status --json = %q, %v", out, err)
 	}
 }

@@ -46,7 +46,10 @@ type Profile struct {
 	Selected  string    `json:"selected,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// LastError is the error of the most recent failed update, if any.
-	LastError    string           `json:"last_error,omitempty"`
+	LastError string `json:"last_error,omitempty"`
+	// CheckedAt is the time of the last update attempt, successful or not;
+	// scheduled updates use it so that a failing provider is not hammered.
+	CheckedAt    time.Time        `json:"checked_at,omitempty"`
 	Subscription *ir.Subscription `json:"subscription"`
 }
 

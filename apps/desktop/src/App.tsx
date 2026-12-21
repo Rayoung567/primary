@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createMockBackend } from "./api/mock";
 import { createTauriBackend, isTauri } from "./api/tauri";
 import type { Backend } from "./api/types";
@@ -8,6 +8,7 @@ import { useI18n } from "./i18n";
 import { ConnectPage } from "./pages/ConnectPage";
 import { LogsPage } from "./pages/LogsPage";
 import { NodesPage } from "./pages/NodesPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { SubscriptionsPage } from "./pages/SubscriptionsPage";
 import { useTheme } from "./theme";
 import { useController } from "./useController";
@@ -17,6 +18,7 @@ const titles = {
   nodes: "nav.nodes",
   subscriptions: "nav.subscriptions",
   logs: "nav.logs",
+  settings: "nav.settings",
 } as const;
 
 export interface AppProps {
@@ -25,11 +27,15 @@ export interface AppProps {
 }
 
 export default function App({ backend: provided, pollMs }: AppProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const backend = useMemo(() => provided ?? (isTauri() ? createTauriBackend() : createMockBackend()), [provided]);
   const [theme, setTheme] = useTheme();
   const [page, setPage] = useState<Page>("connect");
   const c = useController(backend, t, pollMs);
+
+  useEffect(() => {
+    backend.setLanguage(lang);
+  }, [backend, lang]);
 
   return (
     <div className="app">
@@ -55,6 +61,8 @@ export default function App({ backend: provided, pollMs }: AppProps) {
           <NodesPage c={c} />
         ) : page === "subscriptions" ? (
           <SubscriptionsPage c={c} />
+        ) : page === "settings" ? (
+          <SettingsPage c={c} />
         ) : (
           <LogsPage backend={backend} pollMs={pollMs} />
         )}

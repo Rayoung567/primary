@@ -36,6 +36,9 @@ const (
 // Service is the facade over storage, fetching, compiling and running.
 type Service struct {
 	Store *storage.Store
+	// SpawnSupervisor, when set, starts the watcher that restores the system
+	// proxy if the background core dies. The command line front end sets it.
+	SpawnSupervisor func() error
 }
 
 // New opens the data directory (empty means the default location).
@@ -148,8 +151,10 @@ type UpdateResult struct {
 	Name    string
 	Changed bool
 	Nodes   int
-	// Skipped is set for profiles without a URL.
+	// Skipped is set for profiles that were not fetched: no URL, or checked
+	// recently enough (Fresh).
 	Skipped bool
+	Fresh   bool
 	// Err is the failure, if any. The previous content stays in place.
 	Err error
 }
@@ -160,6 +165,12 @@ type UpdateOptions struct {
 	// directly (useful when the provider's domain is blocked).
 	ViaProxy bool
 	Client   *http.Client
+	// MinAge skips profiles that were checked more recently than this, so a
+	// scheduler can call Update often without hitting providers every time.
+	// Zero updates everything.
+	MinAge time.Duration
+	// Now overrides the clock (tests).
+	Now func() time.Time
 }
 
 // Update refreshes the named profiles (all when names is empty). A failed
@@ -174,6 +185,10 @@ func (s *Service) Update(ctx context.Context, names []string, opts UpdateOptions
 		for _, p := range all {
 			names = append(names, p.Name)
 		}
+	}
+	now := opts.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
 	}
 	client := opts.Client
 	if opts.ViaProxy {
@@ -200,7 +215,14 @@ func (s *Service) Update(ctx context.Context, names []string, opts UpdateOptions
 			results = append(results, r)
 			continue
 		}
+		if opts.MinAge > 0 && now().Sub(latest(p.CheckedAt, p.UpdatedAt)) < opts.MinAge {
+			r.Skipped, r.Fresh = true, true
+			r.Nodes = len(p.Subscription.Nodes)
+			results = append(results, r)
+			continue
+		}
 		changed, err := s.refresh(ctx, p, "", client, true)
+		p.CheckedAt = now()
 		if err != nil {
 			p.LastError = err.Error()
 			r.Err = err
@@ -215,6 +237,13 @@ func (s *Service) Update(ctx context.Context, names []string, opts UpdateOptions
 		results = append(results, r)
 	}
 	return results, nil
+}
+
+func latest(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // Profile loads the named profile, or the active one when name is empty.
@@ -527,18 +556,21 @@ func (s *Service) Prepare(ctx context.Context, opts RunOptions) (*Prepared, erro
 var ErrAlreadyRunning = errors.New("core is already running (use `primary stop` or `primary restart`)")
 
 // Start launches the core in the background.
-func (s *Service) Start(ctx context.Context, opts RunOptions) (*Prepared, int, error) {
+func (s *Service) Start(ctx context.Context, opts RunOptions) (prep *Prepared, pid int, err error) {
+	defer s.handBackOwnership()
 	if run, err := runner.Running(s.Store.PIDPath()); err != nil {
 		return nil, 0, err
 	} else if run != nil {
 		return nil, 0, fmt.Errorf("%w (pid %d)", ErrAlreadyRunning, run.PID)
 	}
 	s.cleanupStaleSystemProxy()
-	prep, err := s.Prepare(ctx, opts)
+	_ = os.Remove(s.stoppingPath())
+	prep, err = s.Prepare(ctx, opts)
 	if err != nil {
 		return nil, 0, err
 	}
-	pid, err := prep.Core.Start(prep.ConfigPath, s.Store.LogPath(), s.Store.PIDPath())
+	s.clearExitState()
+	pid, err = prep.Core.Start(prep.ConfigPath, s.Store.LogPath(), s.Store.PIDPath())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -578,11 +610,19 @@ func (s *Service) Run(ctx context.Context, opts RunOptions, prepared func(*Prepa
 // Stop stops the background core and restores the system proxy settings if
 // this tool had changed them; false means there was nothing to stop.
 func (s *Service) Stop() (bool, error) {
+	defer s.handBackOwnership()
+	// Tell the watcher this is deliberate before the core goes away.
+	_ = os.WriteFile(s.stoppingPath(), nil, 0o600)
 	stopped, err := runner.Stop(s.Store.PIDPath(), 10*time.Second)
 	restored, rerr := s.RestoreSystemProxy()
 	if err == nil && rerr != nil {
 		err = fmt.Errorf("restoring system proxy: %w", rerr)
 	}
+	s.waitSupervisorGone(3 * time.Second)
+	if !s.supervisorRunning() {
+		_ = os.Remove(s.stoppingPath())
+	}
+	s.clearExitState()
 	return stopped || restored, err
 }
 
@@ -603,6 +643,11 @@ type Status struct {
 	// Tun and SystemProxy report how traffic is captured.
 	Tun         bool `json:"tun"`
 	SystemProxy bool `json:"system_proxy"`
+	// StaleProxy means the system proxy still points at a core that is no
+	// longer running, so the internet is broken until it is restored.
+	StaleProxy bool `json:"stale_proxy,omitempty"`
+	// CoreExited is set when the core went away without `stop`.
+	CoreExited *ExitNote `json:"core_exited,omitempty"`
 }
 
 // Status reports the current state.
@@ -626,9 +671,18 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 			out.Nodes = len(p.Subscription.Nodes)
 		}
 	}
+	prev, _ := runner.ReadPID(s.Store.PIDPath())
 	run, err := runner.Running(s.Store.PIDPath())
 	if err != nil {
 		return nil, err
+	}
+	if run == nil {
+		_, markerErr := os.Stat(s.stoppingPath())
+		if markerErr != nil && (prev != nil || out.SystemProxy) {
+			s.noteExit()
+		}
+		out.StaleProxy = out.SystemProxy
+		out.CoreExited = s.loadExitNote()
 	}
 	if run != nil {
 		out.Running, out.PID = true, run.PID
@@ -677,6 +731,8 @@ func (s *Service) InstallCore(ctx context.Context, version, sha256 string) (*cor
 type CoreInfo struct {
 	Path    string `json:"path"`
 	Version string `json:"version"`
+	// Supported is false when the core is older than runner.MinVersion.
+	Supported bool `json:"supported"`
 }
 
 // Core locates sing-box (explicit path, $PRIMARY_SINGBOX, data dir, PATH) and
@@ -690,7 +746,8 @@ func (s *Service) Core(ctx context.Context, explicit string) (*CoreInfo, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &CoreInfo{Path: bin, Version: v}, nil
+	ok, _ := runner.VersionAtLeast(v, runner.MinVersion)
+	return &CoreInfo{Path: bin, Version: v, Supported: ok}, nil
 }
 
 // ExportPrimary returns the profile as a document of the project's own

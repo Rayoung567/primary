@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/Rayoung567/primary/core/storage"
@@ -84,4 +85,27 @@ func Stop(pidPath string, timeout time.Duration) (bool, error) {
 	}
 	_ = os.Remove(pidPath)
 	return true, nil
+}
+
+// Detach makes cmd start detached from the caller's console and session, so it
+// outlives the process that launched it.
+func Detach(cmd *exec.Cmd) { detach(cmd) }
+
+// Alive reports whether a process with this PID exists.
+func Alive(pid int) bool { return pid > 0 && processAlive(pid) }
+
+// Kill terminates a process by PID without waiting. A process that is already
+// gone is not an error.
+func Kill(pid int) error {
+	if !Alive(pid) {
+		return nil
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	if err := proc.Kill(); err != nil && Alive(pid) {
+		return err
+	}
+	return nil
 }

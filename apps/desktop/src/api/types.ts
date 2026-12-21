@@ -37,6 +37,44 @@ export interface Status {
   meta?: SubscriptionMeta;
   nodes: number;
   log_path: string;
+  /** How traffic is captured while running. */
+  tun?: boolean;
+  system_proxy?: boolean;
+  /** The system proxy still points at a core that is gone (internet broken). */
+  stale_proxy?: boolean;
+  /** Set when the core went away without the user disconnecting. */
+  core_exited?: CoreExit;
+}
+
+export interface CoreExit {
+  /** ISO timestamp of when the exit was noticed. */
+  at: string;
+  /** The original system proxy settings are back. */
+  proxy_restored: boolean;
+}
+
+/** proxy = local port only, system = OS proxy settings, tun = whole system. */
+export type Mode = "proxy" | "system" | "tun";
+
+export interface Settings {
+  mode: Mode;
+  /** 0 = scheduled subscription updates are off. */
+  auto_update_hours: number;
+  close_to_tray: boolean;
+}
+
+export interface CoreInfo {
+  installed: boolean;
+  path?: string;
+  version?: string;
+  /** False when the core is older than the minimum supported version. */
+  supported?: boolean;
+  error?: string;
+}
+
+export interface Preferences {
+  autoUpdateHours?: number;
+  closeToTray?: boolean;
 }
 
 /** Everything the UI needs from the Go side. Implemented over Tauri commands. */
@@ -53,4 +91,17 @@ export interface Backend {
   stop(): Promise<void>;
   restart(): Promise<void>;
   logs(lines: number): Promise<string>;
+  getSettings(): Promise<Settings>;
+  /** Saves the traffic mode and applies it to a running core. */
+  setMode(mode: Mode): Promise<void>;
+  setPreferences(p: Preferences): Promise<void>;
+  coreInfo(): Promise<CoreInfo>;
+  /** Downloads sing-box and verifies its SHA-256 checksum. */
+  installCore(): Promise<void>;
+  /** Tells the native side (tray menu) which language the window uses. */
+  setLanguage(lang: string): void;
+  /** Called when the native side changed something (tray action, scheduled update). */
+  onChanged(cb: () => void): () => void;
+  /** Called with the error text of an action that was started from the tray. */
+  onError(cb: (message: string) => void): () => void;
 }

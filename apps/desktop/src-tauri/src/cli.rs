@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 /// Environment variable that overrides the sidecar location (development).
 pub const ENV_BIN: &str = "PRIMARY_BIN";
@@ -61,8 +61,8 @@ pub fn error_message(stderr: &str, stdout: &str, code: Option<i32>) -> String {
     }
 }
 
-/// Runs `bin args...` and returns stdout, or the CLI's error message.
-pub fn run_bin(bin: &Path, args: &[&str]) -> Result<String, String> {
+/// Runs `bin args...` to completion and captures its output.
+pub fn exec(bin: &Path, args: &[&str]) -> Result<Output, String> {
     let mut cmd = Command::new(bin);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -74,9 +74,13 @@ pub fn run_bin(bin: &Path, args: &[&str]) -> Result<String, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("cannot run {}: {e}", bin.display()))?;
+    cmd.output()
+        .map_err(|e| format!("cannot run {}: {e}", bin.display()))
+}
+
+/// Runs `bin args...` and returns stdout, or the CLI's error message.
+pub fn run_bin(bin: &Path, args: &[&str]) -> Result<String, String> {
+    let out = exec(bin, args)?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if out.status.success() {
         Ok(stdout)

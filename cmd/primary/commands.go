@@ -62,20 +62,45 @@ to force one. The first imported profile becomes the active profile.`,
 
 func (a *app) updateCmd() *cobra.Command {
 	var opts service.UpdateOptions
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "update [name...]",
 		Short: "Re-fetch subscriptions (all profiles by default)",
 		Long: `Re-fetch subscriptions. A failed update keeps the last good version.
-A running core must be restarted to pick up changes.`,
+A running core must be restarted to pick up changes.
+
+With --if-older only profiles that were not checked within that time are
+fetched, which is what scheduled updates use. With --json the outcome of every
+profile is printed and the exit status is 0 even when some updates failed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			results, err := a.svc.Update(cmd.Context(), args, opts)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if asJSON {
+				type row struct {
+					Name    string `json:"name"`
+					Changed bool   `json:"changed"`
+					Skipped bool   `json:"skipped"`
+					Nodes   int    `json:"nodes"`
+					Error   string `json:"error,omitempty"`
+				}
+				rows := []row{}
+				for _, r := range results {
+					x := row{Name: r.Name, Changed: r.Changed, Skipped: r.Skipped, Nodes: r.Nodes}
+					if r.Err != nil {
+						x.Error = r.Err.Error()
+					}
+					rows = append(rows, x)
+				}
+				return printJSON(out, rows)
+			}
 			failed := 0
 			for _, r := range results {
 				switch {
+				case r.Fresh:
+					fmt.Fprintf(out, "%s: checked recently, skipped\n", r.Name)
 				case r.Skipped:
 					fmt.Fprintf(out, "%s: skipped (imported from a file, no URL)\n", r.Name)
 				case r.Err != nil:
@@ -94,6 +119,8 @@ A running core must be restarted to pick up changes.`,
 		},
 	}
 	cmd.Flags().BoolVar(&opts.ViaProxy, "via-proxy", false, "fetch through the running core's local proxy")
+	cmd.Flags().DurationVar(&opts.MinAge, "if-older", 0, "only fetch profiles not checked within this time, e.g. 12h")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }
 
@@ -399,21 +426,33 @@ func (a *app) restartCmd() *cobra.Command {
 }
 
 func (a *app) statusCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, repair bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show whether sing-box is running and which node is in use",
-		Args:  cobra.NoArgs,
+		Long: `Shows whether the background core is running.
+
+If the core died while the system proxy was on, the proxy still points at the
+dead core and the internet is broken; status says so. Add --repair (or run
+"primary stop" / "primary sysproxy off") to put the original settings back.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
+			var repairErr error
+			if repair {
+				_, repairErr = a.svc.Repair()
+			}
 			st, err := a.svc.Status(ctx)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return printJSON(out, st)
+				if err := printJSON(out, st); err != nil {
+					return err
+				}
+				return repairErr
 			}
 			if st.Running {
 				fmt.Fprintf(out, "running (pid %d), proxy %s:%d\n", st.PID, st.ListenAddr, st.ListenPort)
@@ -427,6 +466,10 @@ func (a *app) statusCmd() *cobra.Command {
 				}
 			} else {
 				fmt.Fprintln(out, "not running")
+				describeExit(cmd, st)
+			}
+			if repairErr != nil {
+				return repairErr
 			}
 			if st.Profile == "" {
 				fmt.Fprintln(out, "no active profile")
@@ -450,7 +493,37 @@ func (a *app) statusCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	cmd.Flags().BoolVar(&repair, "repair", false, "restore the system proxy if a dead core left it switched on")
 	return cmd
+}
+
+func describeExit(cmd *cobra.Command, st *service.Status) {
+	out := cmd.OutOrStdout()
+	if st.CoreExited != nil {
+		fmt.Fprintf(out, "the core exited unexpectedly (noticed %s)\n", st.CoreExited.At.Local().Format("2006-01-02 15:04:05"))
+	}
+	switch {
+	case st.StaleProxy:
+		fmt.Fprintln(out, "WARNING: the system proxy still points at the dead core, so the internet is broken.")
+		fmt.Fprintln(out, "Fix it with: primary status --repair   (or: primary sysproxy off / primary stop)")
+	case st.CoreExited != nil && st.CoreExited.ProxyRestored:
+		fmt.Fprintln(out, "the system proxy was restored to its original settings")
+	}
+}
+
+func (a *app) superviseCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    "supervise",
+		Short:  "Watch the background core and restore the system proxy if it dies",
+		Long:   "Started automatically by `start --system-proxy`; not meant to be run by hand.",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return a.svc.Supervise(ctx, service.SuperviseInterval)
+		},
+	}
 }
 
 func (a *app) logsCmd() *cobra.Command {
@@ -502,12 +575,22 @@ when no checksum is available (pin one with --sha256).`,
 	install.Flags().StringVar(&sha, "sha256", "", "expected SHA-256 of the release archive (overrides the published digest)")
 
 	var explicit string
+	var infoJSON bool
 	info := &cobra.Command{
 		Use:   "info",
 		Short: "Show which sing-box is used and its version",
-		Args:  cobra.NoArgs,
+		Long: `Show which sing-box is used and its version. With --json a missing or
+unusable core is reported as {"installed": false, "error": ...} instead of
+failing, so front ends can offer to install it.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.svc.Core(cmd.Context(), explicit)
+			if infoJSON {
+				if err != nil {
+					return printJSON(cmd.OutOrStdout(), map[string]any{"installed": false, "error": err.Error()})
+				}
+				return printJSON(cmd.OutOrStdout(), map[string]any{"installed": true, "path": c.Path, "version": c.Version})
+			}
 			if err != nil {
 				return err
 			}
@@ -516,6 +599,7 @@ when no checksum is available (pin one with --sha256).`,
 		},
 	}
 	info.Flags().StringVar(&explicit, "core", "", "path to the sing-box binary")
+	info.Flags().BoolVar(&infoJSON, "json", false, "machine-readable output")
 	cmd.AddCommand(install, info)
 	return cmd
 }

@@ -1,4 +1,12 @@
 mod cli;
+mod elevate;
+mod ops;
+mod settings;
+mod tray;
+
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use tauri::async_runtime::spawn_blocking;
 
@@ -32,7 +40,7 @@ async fn list_nodes(profile: String) -> Result<String, String> {
 
 #[tauri::command]
 async fn status() -> Result<String, String> {
-    blocking(|| cli::run(&["status", "--json"])).await
+    blocking(|| cli::run(&["status", "--json", "--repair"])).await
 }
 
 #[tauri::command]
@@ -72,18 +80,63 @@ async fn select_node(profile: String, node: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn start_core() -> Result<String, String> {
-    blocking(|| cli::run(&["start"])).await
+async fn start_core(app: AppHandle) -> Result<String, String> {
+    let r = blocking(|| ops::connect().map(|_| String::new())).await;
+    tray::sync(&app);
+    r
 }
 
 #[tauri::command]
-async fn stop_core() -> Result<String, String> {
-    blocking(|| cli::run(&["stop"])).await
+async fn stop_core(app: AppHandle) -> Result<String, String> {
+    let r = blocking(|| ops::disconnect().map(|_| String::new())).await;
+    tray::sync(&app);
+    r
 }
 
 #[tauri::command]
-async fn restart_core() -> Result<String, String> {
-    blocking(|| cli::run(&["restart"])).await
+async fn restart_core(app: AppHandle) -> Result<String, String> {
+    let r = blocking(|| ops::restart().map(|_| String::new())).await;
+    tray::sync(&app);
+    r
+}
+
+#[tauri::command]
+async fn get_settings() -> Result<String, String> {
+    blocking(|| cli::run(&["settings", "--json"])).await
+}
+
+#[tauri::command]
+async fn set_mode(app: AppHandle, mode: String) -> Result<String, String> {
+    let r = blocking(move || ops::set_mode(&mode).map(|_| String::new())).await;
+    tray::sync(&app);
+    r
+}
+
+#[tauri::command]
+async fn set_preferences(
+    auto_update_hours: Option<u32>,
+    close_to_tray: Option<bool>,
+) -> Result<String, String> {
+    if auto_update_hours.is_some_and(|h| h > 24 * 30) {
+        return Err("auto-update interval must be at most 720 hours".into());
+    }
+    blocking(move || ops::set_settings(auto_update_hours, close_to_tray).map(|_| String::new()))
+        .await
+}
+
+#[tauri::command]
+async fn core_info() -> Result<String, String> {
+    blocking(|| cli::run(&["core", "info", "--json"])).await
+}
+
+#[tauri::command]
+async fn core_install() -> Result<String, String> {
+    blocking(|| cli::run(&["core", "install"])).await
+}
+
+#[tauri::command]
+fn set_language(app: AppHandle, lang: String) {
+    tray::set_language(&app, tray::Lang::parse(&lang));
 }
 
 #[tauri::command]
@@ -96,8 +149,38 @@ async fn logs(lines: u32) -> Result<String, String> {
     .await
 }
 
+/// Keeps the tray in step with the core and refreshes subscriptions on the
+/// schedule from the settings. Both loops live as long as the app.
+fn start_background(app: AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || loop {
+        tray::sync(&a);
+        std::thread::sleep(Duration::from_secs(3));
+    });
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
+        loop {
+            if matches!(ops::scheduled_update(), Ok(true)) {
+                let _ = app.emit(tray::EVENT_CHANGED, ());
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+}
+
+fn close_to_tray(app: &AppHandle) -> bool {
+    app.tray_by_id(tray::TRAY_ID).is_some()
+        && ops::load_settings()
+            .map(|s| s.close_to_tray)
+            .unwrap_or(true)
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_window(app)
+        }))
+        .manage(tray::TrayState::default())
         .invoke_handler(tauri::generate_handler![
             list_profiles,
             list_nodes,
@@ -111,14 +194,35 @@ pub fn run() {
             stop_core,
             restart_core,
             logs,
+            get_settings,
+            set_mode,
+            set_preferences,
+            core_info,
+            core_install,
+            set_language,
         ])
+        .setup(|app| {
+            if let Err(e) = tray::create(app.handle()) {
+                eprintln!("tray icon unavailable: {e}");
+            }
+            std::thread::spawn(ops::recover_on_launch);
+            start_background(app.handle().clone());
+            Ok(())
+        })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                if window.label() == "main" {
-                    let _ = cli::run(&["stop"]);
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && close_to_tray(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running the desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building the desktop app");
+
+    app.run(|_app, event| {
+        if let RunEvent::Exit = event {
+            let _ = ops::disconnect();
+        }
+    });
 }

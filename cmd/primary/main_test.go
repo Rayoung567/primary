@@ -89,3 +89,31 @@ func TestFormatUsage(t *testing.T) {
 		t.Errorf("formatBytes = %q", got)
 	}
 }
+
+func TestCLISettingsAndJSONOutputs(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	out, err := runCLI(t, home, "settings", "--json")
+	if err != nil || !strings.Contains(out, `"mode": "proxy"`) || !strings.Contains(out, `"auto_update_hours": 12`) || !strings.Contains(out, home) {
+		t.Fatalf("settings defaults: %q, %v", out, err)
+	}
+	if out, err = runCLI(t, home, "settings", "--mode", "system", "--auto-update-hours", "0", "--close-to-tray=false"); err != nil || !strings.Contains(out, "mode: system") || !strings.Contains(out, "close-to-tray: false") {
+		t.Fatalf("settings set: %q, %v", out, err)
+	}
+	if _, err = runCLI(t, home, "settings", "--mode", "bogus"); err == nil {
+		t.Error("invalid mode accepted")
+	}
+
+	out, err = runCLI(t, home, "core", "info", "--json", "--core", filepath.Join(home, "missing"))
+	if err != nil || !strings.Contains(out, `"installed": false`) {
+		t.Fatalf("core info for a missing core: %q, %v", out, err)
+	}
+
+	fixture := filepath.Join("..", "..", "testdata", "subscriptions", "uri-list.b64")
+	if _, err = runCLI(t, home, "import", "demo", fixture); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runCLI(t, home, "update", "--json", "--if-older", "1h")
+	if err != nil || !strings.Contains(out, `"name": "demo"`) || !strings.Contains(out, `"skipped": true`) {
+		t.Fatalf("update --json: %q, %v", out, err)
+	}
+}

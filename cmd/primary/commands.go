@@ -62,20 +62,45 @@ to force one. The first imported profile becomes the active profile.`,
 
 func (a *app) updateCmd() *cobra.Command {
 	var opts service.UpdateOptions
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "update [name...]",
 		Short: "Re-fetch subscriptions (all profiles by default)",
 		Long: `Re-fetch subscriptions. A failed update keeps the last good version.
-A running core must be restarted to pick up changes.`,
+A running core must be restarted to pick up changes.
+
+With --if-older only profiles that were not checked within that time are
+fetched, which is what scheduled updates use. With --json the outcome of every
+profile is printed and the exit status is 0 even when some updates failed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			results, err := a.svc.Update(cmd.Context(), args, opts)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			if asJSON {
+				type row struct {
+					Name    string `json:"name"`
+					Changed bool   `json:"changed"`
+					Skipped bool   `json:"skipped"`
+					Nodes   int    `json:"nodes"`
+					Error   string `json:"error,omitempty"`
+				}
+				rows := []row{}
+				for _, r := range results {
+					x := row{Name: r.Name, Changed: r.Changed, Skipped: r.Skipped, Nodes: r.Nodes}
+					if r.Err != nil {
+						x.Error = r.Err.Error()
+					}
+					rows = append(rows, x)
+				}
+				return printJSON(out, rows)
+			}
 			failed := 0
 			for _, r := range results {
 				switch {
+				case r.Fresh:
+					fmt.Fprintf(out, "%s: checked recently, skipped\n", r.Name)
 				case r.Skipped:
 					fmt.Fprintf(out, "%s: skipped (imported from a file, no URL)\n", r.Name)
 				case r.Err != nil:
@@ -94,6 +119,8 @@ A running core must be restarted to pick up changes.`,
 		},
 	}
 	cmd.Flags().BoolVar(&opts.ViaProxy, "via-proxy", false, "fetch through the running core's local proxy")
+	cmd.Flags().DurationVar(&opts.MinAge, "if-older", 0, "only fetch profiles not checked within this time, e.g. 12h")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	return cmd
 }
 
@@ -502,12 +529,22 @@ when no checksum is available (pin one with --sha256).`,
 	install.Flags().StringVar(&sha, "sha256", "", "expected SHA-256 of the release archive (overrides the published digest)")
 
 	var explicit string
+	var infoJSON bool
 	info := &cobra.Command{
 		Use:   "info",
 		Short: "Show which sing-box is used and its version",
-		Args:  cobra.NoArgs,
+		Long: `Show which sing-box is used and its version. With --json a missing or
+unusable core is reported as {"installed": false, "error": ...} instead of
+failing, so front ends can offer to install it.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.svc.Core(cmd.Context(), explicit)
+			if infoJSON {
+				if err != nil {
+					return printJSON(cmd.OutOrStdout(), map[string]any{"installed": false, "error": err.Error()})
+				}
+				return printJSON(cmd.OutOrStdout(), map[string]any{"installed": true, "path": c.Path, "version": c.Version})
+			}
 			if err != nil {
 				return err
 			}
@@ -516,6 +553,7 @@ when no checksum is available (pin one with --sha256).`,
 		},
 	}
 	info.Flags().StringVar(&explicit, "core", "", "path to the sing-box binary")
+	info.Flags().BoolVar(&infoJSON, "json", false, "machine-readable output")
 	cmd.AddCommand(install, info)
 	return cmd
 }

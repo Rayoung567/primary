@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Backend, NodeRow, Profile, Status } from "./api/types";
+import type { Backend, CoreInfo, Mode, NodeRow, Preferences, Profile, Settings, Status } from "./api/types";
 import { describeError, type UiError } from "./errors";
 import type { Translate } from "./i18n";
 
-export type Busy = "connecting" | "disconnecting" | "importing" | null;
+export type Busy = "connecting" | "disconnecting" | "importing" | "mode" | null;
+
+/** checking: asking the backend; installing: downloading; failed: see coreError. */
+export type CoreState = "checking" | "ready" | "installing" | "failed";
 
 export interface Notice {
   id: number;
@@ -21,6 +24,12 @@ export interface Controller {
   busy: Busy;
   working: string | null;
   notice: Notice | null;
+  settings: Settings | null;
+  /** How traffic is captured: from the running core, else the saved choice. */
+  mode: Mode;
+  core: CoreInfo | null;
+  coreState: CoreState;
+  coreError: string | null;
   dismissNotice(): void;
   refresh(): Promise<void>;
   connect(): Promise<void>;
@@ -30,6 +39,9 @@ export interface Controller {
   use(name: string): Promise<void>;
   remove(name: string): Promise<void>;
   selectNode(node: string): Promise<void>;
+  setMode(mode: Mode): Promise<void>;
+  savePreferences(p: Preferences): Promise<void>;
+  installCore(announce?: boolean): Promise<boolean>;
 }
 
 export function useController(backend: Backend, t: Translate, pollMs = 2000): Controller {
@@ -40,6 +52,11 @@ export function useController(backend: Backend, t: Translate, pollMs = 2000): Co
   const [busy, setBusy] = useState<Busy>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [core, setCore] = useState<CoreInfo | null>(null);
+  const [coreState, setCoreState] = useState<CoreState>("checking");
+  const [coreError, setCoreError] = useState<string | null>(null);
+  const coreReady = useRef(false);
   const seq = useRef(0);
   const tRef = useRef(t);
   tRef.current = t;
@@ -57,9 +74,10 @@ export function useController(backend: Backend, t: Translate, pollMs = 2000): Co
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [ps, st] = await Promise.all([backend.listProfiles(), backend.status()]);
+    const [ps, st, cfg] = await Promise.all([backend.listProfiles(), backend.status(), backend.getSettings()]);
     setProfiles(ps);
     setStatus(st);
+    setSettings(cfg);
     const act = ps.find((p) => p.active);
     setNodes(act ? await backend.listNodes(act.name) : []);
   }, [backend]);
@@ -74,9 +92,59 @@ export function useController(backend: Backend, t: Translate, pollMs = 2000): Co
     }
   }, [loadAll, fail]);
 
+  const installCore = useCallback(async (announce = false): Promise<boolean> => {
+    setCoreState("installing");
+    setCoreError(null);
+    try {
+      await backend.installCore();
+      const info = await backend.coreInfo();
+      setCore(info);
+      if (!info.installed || info.supported === false) throw new Error(info.error ?? "sing-box is too old");
+      setCoreState("ready");
+      if (announce) ok(tRef.current("core.updated", { version: info.version ?? "" }));
+      return true;
+    } catch (e) {
+      const ui = describeError(e, tRef.current);
+      setCoreError(ui.message);
+      setCoreState(coreReady.current ? "ready" : "failed");
+      if (announce) fail(e);
+      return false;
+    }
+  }, [backend, ok, fail]);
+
+  coreReady.current = core?.installed === true && core.supported !== false;
+
+  const checkCore = useCallback(async () => {
+    try {
+      const info = await backend.coreInfo();
+      setCore(info);
+      if (info.installed && info.supported !== false) {
+        setCoreState("ready");
+        return;
+      }
+    } catch {
+      /* fall through to a download attempt */
+    }
+    await installCore();
+  }, [backend, installCore]);
+
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    void checkCore();
+  }, [refresh, checkCore]);
+
+  useEffect(() => {
+    const quiet = () => void loadAll().catch(() => undefined);
+    const offChanged = backend.onChanged(quiet);
+    const offError = backend.onError((message) => {
+      fail(new Error(message));
+      quiet();
+    });
+    return () => {
+      offChanged();
+      offError();
+    };
+  }, [backend, loadAll, fail]);
 
   useEffect(() => {
     if (!pollMs) return;
@@ -107,10 +175,11 @@ export function useController(backend: Backend, t: Translate, pollMs = 2000): Co
 
   const connect = useCallback(async () => {
     await guarded("connecting", async () => {
+      if (coreState !== "ready" && !(await installCore())) throw new Error(tRef.current("core.failed"));
       await backend.start();
       await loadAll();
     });
-  }, [backend, guarded, loadAll]);
+  }, [backend, guarded, loadAll, coreState, installCore]);
 
   const disconnect = useCallback(async () => {
     await guarded("disconnecting", async () => {
@@ -194,8 +263,41 @@ export function useController(backend: Backend, t: Translate, pollMs = 2000): Co
     [backend, withWork, active, loadAll, ok],
   );
 
+  const setMode = useCallback(
+    async (next: Mode) => {
+      await guarded("mode", async () => {
+        await backend.setMode(next);
+      });
+      await loadAll().catch(() => undefined);
+    },
+    [backend, guarded, loadAll],
+  );
+
+  const savePreferences = useCallback(
+    async (p: Preferences) => {
+      try {
+        await backend.setPreferences(p);
+        setSettings(await backend.getSettings());
+        ok(tRef.current("prefs.saved"));
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [backend, fail, ok],
+  );
+
+  const mode: Mode = status?.running ? (status.tun ? "tun" : status.system_proxy ? "system" : "proxy") : (settings?.mode ?? "proxy");
+
   return {
     loaded,
+    settings,
+    mode,
+    core,
+    coreState,
+    coreError,
+    setMode,
+    savePreferences,
+    installCore,
     profiles,
     active,
     nodes,

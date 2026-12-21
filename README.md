@@ -16,6 +16,8 @@
   - 解析 `Subscription-Userinfo`、`Profile-Update-Interval`、`Content-Disposition` 等响应头;支持 `ETag`;更新失败保留上一份可用订阅
 - 编译为 sing-box 配置:本地 HTTP+SOCKS(`mixed`)入站、自动测速(`urltest`)+ 手动选择(`selector`)、私网直连
 - 管理 sing-box:前台运行、后台启动/停止/重启、状态、日志、运行时切换节点
+- 桌面应用(`apps/desktop`):首次运行自动下载并校验核心、系统代理 / TUN 开关、系统托盘(连接 / 断开)、订阅定时自动更新;安装包见 [Releases](../../releases) 或 Actions 的 `Release` 工作流产物(暂未代码签名)
+- `primary settings`:查看 / 修改流量接管方式与订阅自动更新间隔(CLI 与桌面应用共用)
 - `primary core install`:从官方 Release 下载 sing-box,**校验 SHA-256** 后安装到数据目录(校验失败或无校验值时拒绝安装)
 - 流量接管方式三选一:仅本地代理(默认)、`--system-proxy`(设置系统代理,停止时恢复原设置;GNOME 系 Linux / macOS / Windows)、`--tun`(TUN 全局接管,需管理员权限)
 - 所有转换在本地完成,**无遥测**;日志与错误信息不会包含订阅 URL 中的 token

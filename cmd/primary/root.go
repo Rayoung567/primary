@@ -44,7 +44,7 @@ or point to your own with --core or PRIMARY_SINGBOX.`,
 	root.PersistentFlags().StringVar(&a.home, "home", "", "data directory (default: $PRIMARY_HOME or the user config dir)")
 	root.AddCommand(
 		a.importCmd(), a.updateCmd(), a.listCmd(), a.useCmd(), a.removeCmd(), a.selectCmd(),
-		a.exportCmd(), a.coreCmd(), a.sysproxyCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.logsCmd(),
+		a.exportCmd(), a.coreCmd(), a.settingsCmd(), a.sysproxyCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.logsCmd(),
 		versionCmd(),
 	)
 	return root

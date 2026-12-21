@@ -16,6 +16,8 @@ English | [简体中文](README.md)
   - Reads `Subscription-Userinfo`, `Profile-Update-Interval`, `Content-Disposition` headers; supports `ETag`; a failed update keeps the last good subscription
 - Compiles to a sing-box config: local HTTP+SOCKS (`mixed`) inbound, automatic latency test (`urltest`) plus manual `selector`, private networks go direct
 - Manages sing-box: foreground run, background start/stop/restart, status, logs, live node switching
+- Desktop app (`apps/desktop`): downloads and verifies the core on first run, system proxy / TUN switches, a tray icon with connect / disconnect, scheduled subscription updates. Installers come from the [Releases](../../releases) page or the `Release` workflow artifacts (not code signed yet)
+- `primary settings` shows or changes the traffic mode and the subscription update interval (shared by the CLI and the desktop app)
 - `primary core install` downloads sing-box from the official release and installs it into the data directory only after its **SHA-256 matches** (it refuses on mismatch or when no checksum is available)
 - Three ways to capture traffic: local proxy only (default), `--system-proxy` (sets the OS proxy, restored on stop; GNOME-based Linux / macOS / Windows), or `--tun` (system-wide TUN, needs administrator privileges)
 - Everything is converted locally, **no telemetry**; logs and errors never contain the token in a subscription URL

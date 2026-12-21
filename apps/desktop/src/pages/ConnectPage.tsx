@@ -1,6 +1,7 @@
-import { Check, Copy, Link2, Loader2, Power } from "lucide-react";
+import { AlertCircle, Check, Copy, Link2, Loader2, Power } from "lucide-react";
 import { useState } from "react";
 import { formatBytes } from "../format";
+import { Switch } from "../components/Switch";
 import { useI18n } from "../i18n";
 import type { Controller } from "../useController";
 
@@ -10,6 +11,8 @@ export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile()
   const { status, active, busy } = c;
   const running = status?.running ?? false;
   const transitioning = busy === "connecting" || busy === "disconnecting";
+  const coreBusy = c.coreState === "checking" || c.coreState === "installing";
+  const modeBusy = busy === "mode";
   const state = busy === "connecting" ? "connecting" : busy === "disconnecting" ? "disconnecting" : running ? "connected" : "disconnected";
   const proxy = status ? `${status.listen_addr}:${status.listen_port}` : "127.0.0.1:7890";
 
@@ -24,7 +27,8 @@ export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile()
   };
 
   const selected = status?.selected && status.selected !== "auto" ? status.selected : "";
-  const nodeLabel = running && status?.current ? status.current : selected || t("connect.nodeAuto");
+  const live = running && status?.current && status.current !== "auto" ? status.current : "";
+  const nodeLabel = live || selected || t("connect.nodeAuto");
   const meta = status?.meta;
   const used = (meta?.upload ?? 0) + (meta?.download ?? 0);
   const total = meta?.total ?? 0;
@@ -52,7 +56,7 @@ export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile()
           <button
             data-testid="toggle-connection"
             className={`btn big ${running ? "danger" : "primary"}`}
-            disabled={transitioning || !status}
+            disabled={transitioning || !status || (!running && coreBusy)}
             onClick={() => void (running ? c.disconnect() : c.connect())}
           >
             {transitioning && <Loader2 size={18} className="spin" />}
@@ -63,6 +67,50 @@ export function ConnectPage({ c, onAddProfile }: { c: Controller; onAddProfile()
             {t("connect.addProfile")}
           </button>
         )}
+      </section>
+
+      {c.coreState === "installing" && (
+        <div className="banner" role="status" data-testid="core-installing">
+          <Loader2 size={18} className="spin" />
+          <div>
+            <strong>{t("core.preparing")}</strong>
+            <div className="muted small-text">{t("core.preparingDesc")}</div>
+          </div>
+        </div>
+      )}
+      {c.coreState === "failed" && (
+        <div className="banner error" role="alert" data-testid="core-failed">
+          <AlertCircle size={18} />
+          <div className="banner-text">
+            <strong>{t("core.failed")}</strong>
+            <div className="small-text">{c.coreError}</div>
+          </div>
+          <button className="btn small" onClick={() => void c.installCore(true)}>
+            {t("core.retry")}
+          </button>
+        </div>
+      )}
+
+      <section className="card">
+        <div className="card-title">{t("mode.title")}</div>
+        <Switch
+          label={t("mode.systemProxy")}
+          description={t("mode.systemProxyDesc")}
+          checked={c.mode === "system"}
+          busy={modeBusy}
+          disabled={transitioning}
+          onChange={(on) => void c.setMode(on ? "system" : "proxy")}
+          testId="switch-system-proxy"
+        />
+        <Switch
+          label={t("mode.tun")}
+          description={t("mode.tunDesc")}
+          checked={c.mode === "tun"}
+          busy={modeBusy}
+          disabled={transitioning}
+          onChange={(on) => void c.setMode(on ? "tun" : "proxy")}
+          testId="switch-tun"
+        />
       </section>
 
       <div className="grid-2">

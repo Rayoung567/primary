@@ -1,14 +1,15 @@
-import { Globe, Link2, Monitor, Moon, ScrollText, Shield, Sun, type LucideIcon } from "lucide-react";
+import { Globe, Link2, Monitor, Moon, ScrollText, Settings, Shield, Sun, type LucideIcon } from "lucide-react";
 import { useI18n, type MessageKey } from "../i18n";
 import type { ThemeMode } from "../theme";
 
-export type Page = "connect" | "nodes" | "subscriptions" | "logs";
+export type Page = "connect" | "nodes" | "subscriptions" | "logs" | "settings";
 
 const items: { page: Page; icon: LucideIcon; label: MessageKey }[] = [
   { page: "connect", icon: Shield, label: "nav.connect" },
   { page: "nodes", icon: Globe, label: "nav.nodes" },
   { page: "subscriptions", icon: Link2, label: "nav.subscriptions" },
   { page: "logs", icon: ScrollText, label: "nav.logs" },
+  { page: "settings", icon: Settings, label: "nav.settings" },
 ];
 
 const themes: { mode: ThemeMode; icon: LucideIcon; label: MessageKey }[] = [

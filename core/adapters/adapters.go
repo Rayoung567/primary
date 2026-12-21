@@ -29,9 +29,13 @@ type Adapter interface {
 // ErrUnknownFormat is returned when no adapter recognises the document.
 var ErrUnknownFormat = errors.New("unrecognized subscription format")
 
-// registry is ordered: structured formats first, the permissive base64 URI
+// registry is ordered: the project's own format first, then other structured
+// formats (JSON before YAML), the permissive base64 URI
 // list last because it is the fallback.
 var registry = []Adapter{
+	primaryAdapter{},
+	singboxAdapter{},
+	sip008Adapter{},
 	clashAdapter{},
 	base64URIAdapter{},
 }

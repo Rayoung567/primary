@@ -8,11 +8,13 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"github.com/Rayoung567/primary/core/adapters"
 	"github.com/Rayoung567/primary/core/fetch"
 	"github.com/Rayoung567/primary/core/service"
 )
@@ -35,7 +37,7 @@ func (a *app) importCmd() *cobra.Command {
 		Use:   "import <name> <url|file>",
 		Short: "Import a subscription from a URL or a local file",
 		Long: `Fetch and parse a subscription and store it as profile <name>. The format
-(base64 URI list or Clash/mihomo YAML) is detected automatically; use --format
+(base64 URI list, Clash/mihomo YAML, sing-box JSON, SIP008 or primary's own format) is detected automatically; use --format
 to force one. The first imported profile becomes the active profile.`,
 		Example: "  primary import work https://example.com/sub?token=...\n  primary import local ./nodes.txt",
 		Args:    cobra.ExactArgs(2),
@@ -54,7 +56,7 @@ to force one. The first imported profile becomes the active profile.`,
 		},
 	}
 	cmd.Flags().StringVar(&opts.UserAgent, "user-agent", "", "User-Agent for fetching (providers may serve different formats per UA)")
-	cmd.Flags().StringVar(&opts.Format, "format", "", "force a format: clash | base64uri (default: auto-detect)")
+	cmd.Flags().StringVar(&opts.Format, "format", "", "force a format: "+strings.Join(adapters.Names(), " | ")+" (default: auto-detect)")
 	return cmd
 }
 
@@ -262,29 +264,46 @@ func addRunFlags(cmd *cobra.Command, o *service.RunOptions) {
 	cmd.Flags().StringVar(&o.ListenAddr, "listen", "", "local proxy listen address (default 127.0.0.1)")
 	cmd.Flags().IntVar(&o.ListenPort, "port", 0, "local HTTP+SOCKS proxy port (default 7890)")
 	cmd.Flags().IntVar(&o.ControllerPort, "controller-port", 0, "local controller API port (default 9090)")
+	cmd.Flags().BoolVar(&o.Tun, "tun", false, "capture all system traffic with a TUN device (needs administrator privileges)")
+	cmd.Flags().BoolVar(&o.SystemProxy, "system-proxy", false, "point the OS proxy settings at the local proxy while running (restored on stop)")
 }
 
 func (a *app) exportCmd() *cobra.Command {
 	var o service.RunOptions
-	var output string
+	var output, format string
 	cmd := &cobra.Command{
 		Use:   "export",
-		Short: "Print the generated sing-box configuration",
-		Long:  "Compile the profile to a sing-box configuration and print it (or write it with -o). The output contains node credentials.",
-		Args:  cobra.NoArgs,
+		Short: "Print the profile as a sing-box configuration or in primary's own format",
+		Long: `Print the profile as a sing-box configuration (default) or convert it to
+primary's own subscription format (--format primary). Write to a file with -o.
+The output contains node credentials.`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out, _, err := a.svc.Compile(o)
-			if err != nil {
-				return err
+			var data []byte
+			switch format {
+			case "singbox":
+				out, _, err := a.svc.Compile(o)
+				if err != nil {
+					return err
+				}
+				data = out.Config
+			case "primary":
+				var err error
+				if data, err = a.svc.ExportPrimary(o.Profile); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("unknown export format %q (want singbox or primary)", format)
 			}
 			if output == "" || output == "-" {
-				_, err = cmd.OutOrStdout().Write(out.Config)
+				_, err := cmd.OutOrStdout().Write(data)
 				return err
 			}
-			return os.WriteFile(output, out.Config, 0o600)
+			return os.WriteFile(output, data, 0o600)
 		},
 	}
 	addRunFlags(cmd, &o)
+	cmd.Flags().StringVar(&format, "format", "singbox", "output format: singbox | primary")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "write to a file instead of stdout")
 	return cmd
 }
@@ -295,6 +314,9 @@ func describeStart(cmd *cobra.Command, prep *service.Prepared) {
 	printWarnings(cmd.ErrOrStderr(), prep.Warnings)
 	fmt.Fprintf(out, "profile %q, sing-box %s\n", prep.Profile.Name, prep.CoreVersion)
 	fmt.Fprintf(out, "HTTP/SOCKS proxy on %s:%d\n", prep.ListenAddr, prep.ListenPort)
+	if prep.Tun {
+		fmt.Fprintln(out, "TUN mode: all system traffic goes through the proxy")
+	}
 }
 
 func (a *app) startCmd() *cobra.Command {
@@ -395,6 +417,14 @@ func (a *app) statusCmd() *cobra.Command {
 			}
 			if st.Running {
 				fmt.Fprintf(out, "running (pid %d), proxy %s:%d\n", st.PID, st.ListenAddr, st.ListenPort)
+				switch {
+				case st.Tun:
+					fmt.Fprintln(out, "capture: TUN (all traffic)")
+				case st.SystemProxy:
+					fmt.Fprintln(out, "capture: system proxy")
+				default:
+					fmt.Fprintln(out, "capture: local proxy only (apps must be pointed at it)")
+				}
 			} else {
 				fmt.Fprintln(out, "not running")
 			}
@@ -442,5 +472,97 @@ func (a *app) logsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().IntVarP(&lines, "lines", "n", 50, "number of lines")
+	return cmd
+}
+
+func (a *app) coreCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "core",
+		Short: "Manage the sing-box binary",
+	}
+	var version, sha string
+	install := &cobra.Command{
+		Use:   "install",
+		Short: "Download sing-box into the data directory (SHA-256 verified)",
+		Long: `Download the official sing-box release for this platform from GitHub and
+install it into <home>/bin. The archive's SHA-256 is checked against the
+digest published with the release; installation is refused on any mismatch or
+when no checksum is available (pin one with --sha256).`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			res, err := a.svc.InstallCore(cmd.Context(), version, sha)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "installed sing-box %s to %s\n(sha256 %s verified)\n", res.Version, res.Path, res.SHA256)
+			return nil
+		},
+	}
+	install.Flags().StringVar(&version, "version", "", "release to install, e.g. 1.12.12 (default: latest stable)")
+	install.Flags().StringVar(&sha, "sha256", "", "expected SHA-256 of the release archive (overrides the published digest)")
+
+	var explicit string
+	info := &cobra.Command{
+		Use:   "info",
+		Short: "Show which sing-box is used and its version",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.svc.Core(cmd.Context(), explicit)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "sing-box %s\n%s\n", c.Version, c.Path)
+			return nil
+		},
+	}
+	info.Flags().StringVar(&explicit, "core", "", "path to the sing-box binary")
+	cmd.AddCommand(install, info)
+	return cmd
+}
+
+func (a *app) sysproxyCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "sysproxy",
+		Short: "Point the OS proxy settings at the local proxy, or restore them",
+		Long: `Manual control of the system proxy (normally use --system-proxy with start/run).
+Supported: GNOME-based Linux desktops (gsettings), macOS (networksetup), Windows (registry).`,
+	}
+	on := &cobra.Command{
+		Use:   "on",
+		Short: "Enable the system proxy for the running core's local port",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			st, err := a.svc.Status(cmd.Context())
+			if err != nil {
+				return err
+			}
+			if !st.Running {
+				return errors.New("the core is not running; start it first (or use `start --system-proxy`)")
+			}
+			if err := a.svc.EnableSystemProxy(st.ListenAddr, st.ListenPort); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "system proxy set to %s:%d\n", st.ListenAddr, st.ListenPort)
+			return nil
+		},
+	}
+	off := &cobra.Command{
+		Use:   "off",
+		Short: "Restore the previous system proxy settings",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			restored, err := a.svc.RestoreSystemProxy()
+			if err != nil {
+				return err
+			}
+			if restored {
+				fmt.Fprintln(cmd.OutOrStdout(), "system proxy restored")
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), "system proxy was not changed by primary")
+			}
+			return nil
+		},
+	}
+	cmd.AddCommand(on, off)
 	return cmd
 }

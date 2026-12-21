@@ -7,12 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Rayoung567/primary/core/compile"
+	"github.com/Rayoung567/primary/core/sysproxy"
 )
 
 // TestMain lets the test binary act as a fake sing-box (see runner tests).
@@ -243,5 +245,125 @@ func TestSelectedNodeMissingFallsBackToAuto(t *testing.T) {
 	}
 	if out.Selected != compile.TagAuto {
 		t.Errorf("selected = %q", out.Selected)
+	}
+}
+
+type fakeSysProxy struct {
+	enabled  []sysproxy.Settings
+	restored [][]byte
+}
+
+func (f *fakeSysProxy) Name() string { return "fake" }
+func (f *fakeSysProxy) Enable(s sysproxy.Settings) ([]byte, error) {
+	f.enabled = append(f.enabled, s)
+	return []byte(`{"prev":"settings"}`), nil
+}
+func (f *fakeSysProxy) Restore(b []byte) error { f.restored = append(f.restored, b); return nil }
+
+func useFakeSysProxy(t *testing.T) *fakeSysProxy {
+	t.Helper()
+	f := &fakeSysProxy{}
+	old := newSysProxy
+	newSysProxy = func() (sysproxy.Manager, error) { return f, nil }
+	t.Cleanup(func() { newSysProxy = old })
+	return f
+}
+
+func importDemo(t *testing.T, s *Service) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "clash.yaml")
+	_ = os.WriteFile(file, fixture(t, "clash.yaml"), 0o600)
+	if _, err := s.Import(context.Background(), "demo", file, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSystemProxyLifecycle(t *testing.T) {
+	t.Setenv("PRIMARY_FAKE_CORE", "ok")
+	t.Setenv("PRIMARY_SINGBOX", os.Args[0])
+	fake := useFakeSysProxy(t)
+	s := newService(t)
+	importDemo(t, s)
+	ctx := context.Background()
+
+	if _, _, err := s.Start(ctx, RunOptions{ListenPort: 17891, ControllerPort: 19091, SystemProxy: true}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if len(fake.enabled) != 1 || fake.enabled[0].Port != 17891 || fake.enabled[0].Host != "127.0.0.1" {
+		t.Fatalf("enabled = %+v", fake.enabled)
+	}
+	if st, _ := s.Status(ctx); !st.SystemProxy || !st.Running {
+		t.Errorf("status = %+v", st)
+	}
+
+	// A repeated enable must not overwrite the saved original settings.
+	if err := s.EnableSystemProxy("127.0.0.1", 17891); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.restored) != 1 || string(fake.restored[0]) != `{"prev":"settings"}` {
+		t.Errorf("restored = %q", fake.restored)
+	}
+	if st, _ := s.Status(ctx); st.SystemProxy || st.Running {
+		t.Errorf("status after stop = %+v", st)
+	}
+}
+
+func TestStaleSystemProxyIsRestoredOnNextStart(t *testing.T) {
+	t.Setenv("PRIMARY_FAKE_CORE", "ok")
+	t.Setenv("PRIMARY_SINGBOX", os.Args[0])
+	fake := useFakeSysProxy(t)
+	s := newService(t)
+	importDemo(t, s)
+
+	// Simulate a crash: settings were changed, then the core died.
+	if err := s.EnableSystemProxy("127.0.0.1", 7890); err != nil {
+		t.Fatal(err)
+	}
+	if !s.SystemProxyActive() {
+		t.Fatal("record not written")
+	}
+	if _, _, err := s.Start(context.Background(), RunOptions{ListenPort: 17892, ControllerPort: 19092}); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if len(fake.restored) != 1 || s.SystemProxyActive() {
+		t.Errorf("stale settings not cleaned up: restored=%d active=%v", len(fake.restored), s.SystemProxyActive())
+	}
+}
+
+func TestTunAndSystemProxyAreExclusive(t *testing.T) {
+	s := newService(t)
+	importDemo(t, s)
+	_, err := s.Prepare(context.Background(), RunOptions{Tun: true, SystemProxy: true})
+	if err == nil || !strings.Contains(err.Error(), "alternatives") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestTunRequiresPrivileges(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("privilege check only applies to non-root Unix")
+	}
+	t.Setenv("PRIMARY_FAKE_CORE", "ok")
+	t.Setenv("PRIMARY_SINGBOX", os.Args[0])
+	s := newService(t)
+	importDemo(t, s)
+	_, err := s.Prepare(context.Background(), RunOptions{Tun: true})
+	if err == nil || !strings.Contains(err.Error(), "sudo") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCompileTun(t *testing.T) {
+	s := newService(t)
+	importDemo(t, s)
+	out, _, err := s.Compile(RunOptions{Tun: true})
+	if err != nil || !strings.Contains(string(out.Config), `"type": "tun"`) {
+		t.Errorf("tun config missing: %v", err)
 	}
 }

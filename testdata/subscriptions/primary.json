@@ -1,0 +1,166 @@
+{
+  "format": "primary.subscription",
+  "version": 1,
+  "meta": {
+    "name": "Synthetic Plan",
+    "update_interval_hours": 12,
+    "download": 1073741824,
+    "total": 107374182400,
+    "expire": 1893456000
+  },
+  "nodes": [
+    {
+      "name": "SS Basic",
+      "protocol": "shadowsocks",
+      "server": "ss1.example.com",
+      "port": 8388,
+      "shadowsocks": {
+        "method": "aes-256-gcm",
+        "password": "test-password"
+      }
+    },
+    {
+      "name": "SS Obfs",
+      "protocol": "shadowsocks",
+      "server": "ss2.example.com",
+      "port": 8389,
+      "shadowsocks": {
+        "method": "chacha20-ietf-poly1305",
+        "password": "test-pass",
+        "plugin": "obfs-local",
+        "plugin_opts": "obfs=http;obfs-host=cdn.example.com"
+      }
+    },
+    {
+      "name": "SS Legacy",
+      "protocol": "shadowsocks",
+      "server": "ss3.example.com",
+      "port": 8390,
+      "shadowsocks": {
+        "method": "aes-128-gcm",
+        "password": "legacy-pass"
+      }
+    },
+    {
+      "name": "SS 2022 IPv6",
+      "protocol": "shadowsocks",
+      "server": "2001:db8::1",
+      "port": 8388,
+      "shadowsocks": {
+        "method": "2022-blake3-aes-128-gcm",
+        "password": "cGFzc3dvcmQxMjM0NTY3OA=="
+      }
+    },
+    {
+      "name": "VMess WS TLS",
+      "protocol": "vmess",
+      "server": "vmess1.example.com",
+      "port": 443,
+      "vmess": {
+        "uuid": "11111111-2222-3333-4444-555555555555",
+        "security": "auto"
+      },
+      "tls": {
+        "server_name": "cdn.example.com",
+        "alpn": [
+          "h2",
+          "http/1.1"
+        ],
+        "fingerprint": "chrome"
+      },
+      "transport": {
+        "type": "ws",
+        "host": "cdn.example.com",
+        "path": "/ws",
+        "max_early_data": 2048,
+        "early_data_header": "Sec-WebSocket-Protocol"
+      }
+    },
+    {
+      "name": "VMess gRPC",
+      "protocol": "vmess",
+      "server": "vmess2.example.com",
+      "port": 8443,
+      "vmess": {
+        "uuid": "11111111-2222-3333-4444-555555555555",
+        "security": "auto"
+      },
+      "tls": {},
+      "transport": {
+        "type": "grpc",
+        "service_name": "svc"
+      }
+    },
+    {
+      "name": "VLESS Reality",
+      "protocol": "vless",
+      "server": "vless1.example.com",
+      "port": 443,
+      "vless": {
+        "uuid": "11111111-2222-3333-4444-555555555555",
+        "flow": "xtls-rprx-vision"
+      },
+      "tls": {
+        "server_name": "www.example.org",
+        "fingerprint": "chrome",
+        "reality": {
+          "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
+          "short_id": "abcd1234"
+        }
+      }
+    },
+    {
+      "name": "VLESS WS",
+      "protocol": "vless",
+      "server": "vless2.example.com",
+      "port": 443,
+      "vless": {
+        "uuid": "11111111-2222-3333-4444-555555555555"
+      },
+      "tls": {
+        "server_name": "vless2.example.com"
+      },
+      "transport": {
+        "type": "ws",
+        "host": "vless2.example.com",
+        "path": "/vl"
+      }
+    },
+    {
+      "name": "Trojan WS",
+      "protocol": "trojan",
+      "server": "trojan1.example.com",
+      "port": 443,
+      "trojan": {
+        "password": "trojan-pass/x"
+      },
+      "tls": {
+        "server_name": "trojan1.example.com",
+        "alpn": [
+          "h2",
+          "http/1.1"
+        ]
+      },
+      "transport": {
+        "type": "ws",
+        "host": "trojan1.example.com",
+        "path": "/tr"
+      }
+    },
+    {
+      "name": "Hysteria2",
+      "protocol": "hysteria2",
+      "server": "hy2.example.com",
+      "port": 443,
+      "hysteria2": {
+        "password": "hy2-pass",
+        "obfs": "salamander",
+        "obfs_password": "obfs-pass"
+      },
+      "tls": {
+        "server_name": "hy2.example.com",
+        "insecure": true
+      }
+    }
+  ]
+}

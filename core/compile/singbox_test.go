@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -161,5 +162,74 @@ func TestUniqueTags(t *testing.T) {
 func TestEmptySubscription(t *testing.T) {
 	if _, err := SingBox(&ir.Subscription{}, Options{}); err == nil {
 		t.Error("expected error")
+	}
+}
+
+func TestCompiledConfigRoundTripsThroughSingBoxAdapter(t *testing.T) {
+	for _, fixture := range []string{"uri-list.txt", "clash.yaml", "primary.json"} {
+		t.Run(fixture, func(t *testing.T) {
+			orig := load(t, fixture)
+			out, err := SingBox(orig, testOptions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			back, err := adapters.ParseAs("singbox", out.Config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(back.Nodes) != len(orig.Nodes) {
+				t.Fatalf("got %d nodes, want %d", len(back.Nodes), len(orig.Nodes))
+			}
+			for i := range orig.Nodes {
+				if !reflect.DeepEqual(orig.Nodes[i], back.Nodes[i]) {
+					t.Errorf("node %q changed:\n orig %+v\n back %+v", orig.Nodes[i].Name, orig.Nodes[i], back.Nodes[i])
+				}
+			}
+		})
+	}
+}
+
+func TestTunMode(t *testing.T) {
+	opts := testOptions()
+	opts.Tun = true
+	out, err := SingBox(load(t, "clash.yaml"), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decode(t, out)
+
+	var tun map[string]any
+	for _, in := range cfg["inbounds"].([]any) {
+		if m := in.(map[string]any); m["type"] == "tun" {
+			tun = m
+		}
+	}
+	if tun == nil || tun["auto_route"] != true || tun["strict_route"] != true {
+		t.Fatalf("tun inbound = %v", tun)
+	}
+	if len(cfg["inbounds"].([]any)) != 2 {
+		t.Error("the mixed inbound must stay alongside TUN")
+	}
+
+	route := cfg["route"].(map[string]any)
+	if route["auto_detect_interface"] != true {
+		t.Errorf("route = %v", route)
+	}
+	rules := route["rules"].([]any)
+	if rules[0].(map[string]any)["action"] != "sniff" || rules[1].(map[string]any)["action"] != "hijack-dns" {
+		t.Errorf("sniff must come first, then hijack-dns: %v", rules)
+	}
+	dns := cfg["dns"].(map[string]any)
+	if dns["final"] != "remote" {
+		t.Errorf("dns = %v", dns)
+	}
+	remote := dns["servers"].([]any)[1].(map[string]any)
+	if remote["detour"] != TagSelector {
+		t.Errorf("remote DNS must go through the proxy: %v", remote)
+	}
+
+	plain, _ := SingBox(load(t, "clash.yaml"), testOptions())
+	if strings.Contains(string(plain.Config), `"tun"`) {
+		t.Error("TUN present without Tun option")
 	}
 }

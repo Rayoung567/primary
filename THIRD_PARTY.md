@@ -8,6 +8,8 @@
 | [github.com/spf13/pflag](https://github.com/spf13/pflag) | BSD-3-Clause |
 | [github.com/inconshreveable/mousetrap](https://github.com/inconshreveable/mousetrap) | Apache-2.0 |
 | [gopkg.in/yaml.v3](https://github.com/go-yaml/yaml) | MIT / Apache-2.0 |
+| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) (Windows registry access) | BSD-3-Clause |
+| [github.com/santhosh-tekuri/jsonschema](https://github.com/santhosh-tekuri/jsonschema) (tests only) | Apache-2.0 |
 
 All are compatible with GPL-3.0.
 

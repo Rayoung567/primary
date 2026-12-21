@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "servers": [
+    {"id": "00000000-0000-0000-0000-000000000001", "remarks": "SIP008 Basic", "server": "ss1.example.com", "server_port": 8388, "password": "test-password", "method": "aes-256-gcm"},
+    {"id": "00000000-0000-0000-0000-000000000002", "remarks": "SIP008 Plugin", "server": "ss2.example.com", "server_port": "8389", "password": "test-pass", "method": "chacha20-ietf-poly1305", "plugin": "obfs-local", "plugin_opts": "obfs=http;obfs-host=cdn.example.com"},
+    {"id": "00000000-0000-0000-0000-000000000003", "remarks": "Broken", "server": "x.example.com", "server_port": "abc", "password": "p", "method": "aes-128-gcm"}
+  ],
+  "bytes_used": 1073741824,
+  "bytes_remaining": 9663676416
+}

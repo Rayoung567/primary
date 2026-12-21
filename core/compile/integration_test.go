@@ -29,7 +29,7 @@ func TestSingBoxAcceptsGeneratedConfig(t *testing.T) {
 	}
 	t.Logf("sing-box %s", version)
 
-	for _, fixture := range []string{"uri-list.txt", "clash.yaml"} {
+	for _, fixture := range []string{"uri-list.txt", "clash.yaml", "singbox.json", "sip008.json", "primary.json"} {
 		t.Run(fixture, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("..", "..", "testdata", "subscriptions", fixture))
 			if err != nil {
@@ -39,9 +39,13 @@ func TestSingBoxAcceptsGeneratedConfig(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, selected := range []string{"", sub.Nodes[0].Name} {
+			for _, variant := range []struct {
+				selected string
+				tun      bool
+			}{{"", false}, {sub.Nodes[0].Name, false}, {"", true}} {
+				selected := variant.selected
 				out, err := compile.SingBox(sub, compile.Options{
-					ControllerAddr: "127.0.0.1:9090", ControllerSecret: "x", Selected: selected,
+					ControllerAddr: "127.0.0.1:9090", ControllerSecret: "x", Selected: selected, Tun: variant.tun,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -51,7 +55,7 @@ func TestSingBoxAcceptsGeneratedConfig(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := core.Check(context.Background(), path); err != nil {
-					t.Errorf("selected=%q: %v", selected, err)
+					t.Errorf("selected=%q tun=%v: %v", selected, variant.tun, err)
 				}
 			}
 		})

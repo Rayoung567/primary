@@ -19,11 +19,13 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "primary",
 		Short: "Manage proxy subscriptions and run sing-box",
-		Long: `primary imports proxy subscriptions (base64 URI lists, Clash/mihomo YAML),
+		Long: `primary imports proxy subscriptions (base64 URI lists, Clash/mihomo YAML,
+sing-box JSON, SIP008, primary's own format),
 converts them to a sing-box configuration and runs sing-box with it.
 
 Data lives in the user config directory (override with --home or PRIMARY_HOME).
-sing-box (>= 1.12) must be installed separately; see --core and PRIMARY_SINGBOX.`,
+sing-box (>= 1.12) is needed: "primary core install" downloads a verified copy,
+or point to your own with --core or PRIMARY_SINGBOX.`,
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -42,7 +44,7 @@ sing-box (>= 1.12) must be installed separately; see --core and PRIMARY_SINGBOX.
 	root.PersistentFlags().StringVar(&a.home, "home", "", "data directory (default: $PRIMARY_HOME or the user config dir)")
 	root.AddCommand(
 		a.importCmd(), a.updateCmd(), a.listCmd(), a.useCmd(), a.removeCmd(), a.selectCmd(),
-		a.exportCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.logsCmd(),
+		a.exportCmd(), a.coreCmd(), a.sysproxyCmd(), a.startCmd(), a.runCmd(), a.stopCmd(), a.restartCmd(), a.statusCmd(), a.logsCmd(),
 		versionCmd(),
 	)
 	return root

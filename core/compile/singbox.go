@@ -20,7 +20,9 @@ const (
 	SelectAuto = TagAuto
 
 	inboundTag   = "mixed-in"
+	tunTag       = "tun-in"
 	dnsLocalTag  = "local"
+	dnsRemoteTag = "remote"
 	defaultProbe = "https://www.gstatic.com/generate_204"
 )
 
@@ -41,6 +43,10 @@ type Options struct {
 	LogLevel string
 	// TestURL is probed by the automatic selector.
 	TestURL string
+	// Tun adds a TUN inbound that captures all system traffic (needs
+	// administrator privileges at run time). DNS is then hijacked and
+	// resolved through the proxy.
+	Tun bool
 }
 
 // Output is a compiled configuration.
@@ -121,26 +127,47 @@ func SingBox(sub *ir.Subscription, opts Options) (*Output, error) {
 		},
 	)
 
+	dns := map[string]any{
+		"servers": []any{map[string]any{"type": "local", "tag": dnsLocalTag}},
+	}
+	inbounds := []any{map[string]any{
+		"type":        "mixed",
+		"tag":         inboundTag,
+		"listen":      opts.ListenAddr,
+		"listen_port": opts.ListenPort,
+	}}
+	rules := []any{map[string]any{"action": "sniff"}}
+	route := map[string]any{
+		"final":                   TagSelector,
+		"default_domain_resolver": dnsLocalTag,
+	}
+	if opts.Tun {
+		inbounds = append(inbounds, map[string]any{
+			"type":         "tun",
+			"tag":          tunTag,
+			"address":      []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+			"auto_route":   true,
+			"strict_route": true,
+			"stack":        "mixed",
+		})
+		// Application DNS goes through the proxy; the proxy servers' own
+		// names are resolved by the local resolver (default_domain_resolver).
+		dns["servers"] = append(dns["servers"].([]any), map[string]any{
+			"type": "https", "tag": dnsRemoteTag, "server": "1.1.1.1", "detour": TagSelector,
+		})
+		dns["final"] = dnsRemoteTag
+		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+		route["auto_detect_interface"] = true
+	}
+	rules = append(rules, map[string]any{"ip_is_private": true, "outbound": TagDirect})
+	route["rules"] = rules
+
 	cfg := map[string]any{
-		"log": map[string]any{"level": opts.LogLevel, "timestamp": true},
-		"dns": map[string]any{
-			"servers": []any{map[string]any{"type": "local", "tag": dnsLocalTag}},
-		},
-		"inbounds": []any{map[string]any{
-			"type":        "mixed",
-			"tag":         inboundTag,
-			"listen":      opts.ListenAddr,
-			"listen_port": opts.ListenPort,
-		}},
+		"log":       map[string]any{"level": opts.LogLevel, "timestamp": true},
+		"dns":       dns,
+		"inbounds":  inbounds,
 		"outbounds": outbounds,
-		"route": map[string]any{
-			"rules": []any{
-				map[string]any{"action": "sniff"},
-				map[string]any{"ip_is_private": true, "outbound": TagDirect},
-			},
-			"final":                   TagSelector,
-			"default_domain_resolver": dnsLocalTag,
-		},
+		"route":     route,
 	}
 	if opts.ControllerAddr != "" {
 		cfg["experimental"] = map[string]any{

@@ -4,7 +4,7 @@
 
 `primary` 是一个开源的代理/VPN 订阅管理工具:导入订阅、转换为 [sing-box](https://github.com/SagerNet/sing-box) 配置,并管理 sing-box 进程。`primary` 只是项目代号,正式产品名待定。
 
-> 状态:**CLI 阶段**(订阅格式、核心下载、系统代理、TUN 已具备)。桌面 GUI(Tauri)与移动端在后续阶段推进,见 [docs/architecture.md](docs/architecture.md)。
+> 状态:**CLI 阶段**(订阅格式、核心下载、系统代理、TUN 已具备)。桌面应用见 [apps/desktop](apps/desktop);移动端在后续阶段推进,见 [docs/architecture.md](docs/architecture.md)。
 
 ## 功能
 

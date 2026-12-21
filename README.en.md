@@ -4,7 +4,7 @@ English | [简体中文](README.md)
 
 `primary` is an open-source proxy/VPN subscription manager: it imports subscriptions, compiles them to a [sing-box](https://github.com/SagerNet/sing-box) configuration and manages the sing-box process. "primary" is only a code name; the product name is still to be decided.
 
-> Status: **CLI phase** (subscription formats, core download, system proxy and TUN are in). The desktop GUI (Tauri) and mobile apps come later; see [docs/architecture.md](docs/architecture.md) (Chinese).
+> Status: **CLI phase** (subscription formats, core download, system proxy and TUN are in). The desktop app lives in [apps/desktop](apps/desktop); mobile apps come later; see [docs/architecture.md](docs/architecture.md) (Chinese).
 
 ## Features
 

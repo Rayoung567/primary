@@ -45,7 +45,7 @@ core/sysproxy/     系统代理(GNOME gsettings / macOS networksetup / Windows �
 core/storage/      本地 profile 与状态(原子写入,0600)
 spec/              自有订阅格式的 JSON Schema
 testdata/          合成订阅样本与 golden 文件
-apps/desktop/      预留(Phase 2)
+apps/desktop/      桌面应用(Tauri v2 + React/TS),以 sidecar 方式调用 `primary` CLI;见其 README
 ```
 
 ## 扩展点
@@ -53,7 +53,7 @@ apps/desktop/      预留(Phase 2)
 - **新增订阅格式**:在 `core/adapters` 实现 `Adapter` 并加入 `registry`;`Sniff` 要便宜且不误判。编译器与 CLI 无需改动。自有格式 `primary.subscription` 即 IR 的版本化序列化,见 [subscription-format.md](subscription-format.md)。
 - **新增协议**:在 `ir` 增加选项结构 → 各适配器解析 → `compile.outbound` 输出。
 - **新增核心**(如 mihomo):实现 `runner.Core` 与对应的 `compile.*`。
-- **GUI**:Tauri 以 sidecar 启动 Go 进程,通过本地 JSON 通信,复用 `core/service`;特权操作(TUN)后续放入单独的 `cmd/primaryd`,UI 不提权。
+- **GUI**:`apps/desktop`(Tauri)把 `primary` 作为 sidecar,只通过 CLI 命令与 `--json` 输出通信,复用 `core/service`,自身不含业务逻辑;特权操作(TUN)后续放入单独的 `cmd/primaryd`,UI 不提权。
 
 ## 配置生成约定
 

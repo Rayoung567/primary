@@ -5,8 +5,9 @@ name: Release
 #    as downloadable workflow artifacts.
 #  - Pushing a tag such as v0.1.0 does the same and also attaches the files to
 #    a draft GitHub release, to be published by hand.
-#  - Changes to this file build them too, so a broken release setup shows up
-#    in the pull request that breaks it.
+#  - Pull requests that touch the desktop app, the CLI or this file build them
+#    too, so every such pull request has fresh installers to download and a
+#    broken release setup shows up before it is merged.
 # The installers are not code signed yet: macOS Gatekeeper and Windows
 # SmartScreen warn on first start.
 
@@ -17,8 +18,11 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
-      - "apps/desktop/scripts/prepare-sidecar.mjs"
-      - "apps/desktop/src-tauri/tauri.conf.json"
+      - "apps/desktop/**"
+      - "cmd/**"
+      - "core/**"
+      - "go.mod"
+      - "go.sum"
 
 permissions:
   contents: read

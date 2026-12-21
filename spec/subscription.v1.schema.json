@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Rayoung567/primary/spec/subscription.v1.schema.json",
+  "title": "primary subscription v1",
+  "description": "The project's own subscription document. Clients must ignore unknown fields. 'version' only changes for incompatible changes.",
+  "type": "object",
+  "required": ["format", "version", "nodes"],
+  "properties": {
+    "format": { "const": "primary.subscription" },
+    "version": { "const": 1 },
+    "meta": { "$ref": "#/$defs/meta" },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "groups": { "type": "array", "items": { "$ref": "#/$defs/group" } },
+    "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } }
+  },
+  "$defs": {
+    "meta": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "web_page": { "type": "string" },
+        "update_interval_hours": { "type": "integer", "minimum": 0 },
+        "upload": { "type": "integer", "minimum": 0 },
+        "download": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0, "description": "bytes; 0 = unlimited or unknown" },
+        "expire": { "type": "integer", "minimum": 0, "description": "unix seconds; 0 = never or unknown" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["name", "type", "members"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["selector", "urltest"] },
+        "members": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["type", "value", "outbound"],
+      "properties": {
+        "type": { "type": "string" },
+        "value": { "type": "string" },
+        "outbound": { "type": "string" }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["name", "protocol", "server", "port"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "protocol": { "enum": ["shadowsocks", "vmess", "vless", "trojan", "hysteria2"] },
+        "server": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "shadowsocks": {
+          "type": "object",
+          "required": ["method", "password"],
+          "properties": {
+            "method": { "type": "string", "minLength": 1 },
+            "password": { "type": "string" },
+            "plugin": { "type": "string" },
+            "plugin_opts": { "type": "string" }
+          }
+        },
+        "vmess": {
+          "type": "object",
+          "required": ["uuid"],
+          "properties": {
+            "uuid": { "type": "string", "minLength": 1 },
+            "security": { "type": "string" },
+            "alter_id": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "vless": {
+          "type": "object",
+          "required": ["uuid"],
+          "properties": {
+            "uuid": { "type": "string", "minLength": 1 },
+            "flow": { "type": "string" },
+            "packet_encoding": { "type": "string" }
+          }
+        },
+        "trojan": {
+          "type": "object",
+          "required": ["password"],
+          "properties": { "password": { "type": "string", "minLength": 1 } }
+        },
+        "hysteria2": {
+          "type": "object",
+          "required": ["password"],
+          "properties": {
+            "password": { "type": "string" },
+            "up_mbps": { "type": "integer", "minimum": 0 },
+            "down_mbps": { "type": "integer", "minimum": 0 },
+            "obfs": { "enum": ["", "salamander"] },
+            "obfs_password": { "type": "string" }
+          }
+        },
+        "tls": { "$ref": "#/$defs/tls" },
+        "transport": { "$ref": "#/$defs/transport" },
+        "extra": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "protocol": { "const": "shadowsocks" } } }, "then": { "required": ["shadowsocks"] } },
+        { "if": { "properties": { "protocol": { "const": "vmess" } } }, "then": { "required": ["vmess"] } },
+        { "if": { "properties": { "protocol": { "const": "vless" } } }, "then": { "required": ["vless"] } },
+        { "if": { "properties": { "protocol": { "const": "trojan" } } }, "then": { "required": ["trojan"] } },
+        { "if": { "properties": { "protocol": { "const": "hysteria2" } } }, "then": { "required": ["hysteria2"] } }
+      ]
+    },
+    "tls": {
+      "type": "object",
+      "properties": {
+        "server_name": { "type": "string" },
+        "insecure": { "type": "boolean" },
+        "alpn": { "type": "array", "items": { "type": "string" } },
+        "fingerprint": { "type": "string" },
+        "reality": {
+          "type": "object",
+          "required": ["public_key"],
+          "properties": {
+            "public_key": { "type": "string", "minLength": 1 },
+            "short_id": { "type": "string" }
+          }
+        }
+      }
+    },
+    "transport": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["ws", "grpc", "http", "httpupgrade"] },
+        "host": { "type": "string" },
+        "path": { "type": "string" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "service_name": { "type": "string" },
+        "max_early_data": { "type": "integer", "minimum": 0 },
+        "early_data_header": { "type": "string" }
+      }
+    }
+  }
+}

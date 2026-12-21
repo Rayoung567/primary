@@ -1,0 +1,16 @@
+{
+  "log": {"level": "info"},
+  "outbounds": [
+    {"type": "selector", "tag": "select", "outbounds": ["SB SS", "SB VLESS WS"]},
+    {"type": "shadowsocks", "tag": "SB SS", "server": "ss1.example.com", "server_port": 8388, "method": "aes-256-gcm", "password": "test-password"},
+    {"type": "vless", "tag": "SB VLESS WS", "server": "vless2.example.com", "server_port": 443, "uuid": "11111111-2222-3333-4444-555555555555",
+     "tls": {"enabled": true, "server_name": "vless2.example.com", "utls": {"enabled": true, "fingerprint": "chrome"}},
+     "transport": {"type": "ws", "path": "/vl", "headers": {"Host": "vless2.example.com"}}},
+    {"type": "trojan", "tag": "SB Trojan", "server": "trojan1.example.com", "server_port": 443, "password": "trojan-pass", "tls": {"enabled": true}},
+    {"type": "hysteria2", "tag": "SB Hy2", "server": "hy2.example.com", "server_port": 443, "password": "hy2-pass", "up_mbps": 50,
+     "obfs": {"type": "salamander", "password": "obfs-pass"}, "tls": {"enabled": true, "server_name": "hy2.example.com", "insecure": true}},
+    {"type": "tuic", "tag": "SB TUIC", "server": "tuic.example.com", "server_port": 443},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {"final": "select"}
+}

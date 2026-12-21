@@ -19,6 +19,7 @@ import (
 
 	"github.com/Rayoung567/primary/core/adapters"
 	"github.com/Rayoung567/primary/core/compile"
+	"github.com/Rayoung567/primary/core/coreinstall"
 	"github.com/Rayoung567/primary/core/fetch"
 	"github.com/Rayoung567/primary/core/ir"
 	"github.com/Rayoung567/primary/core/runner"
@@ -375,6 +376,19 @@ type RunOptions struct {
 	ListenAddr     string
 	ListenPort     int
 	ControllerPort int
+	// Tun captures all system traffic through a TUN device (needs
+	// administrator privileges).
+	Tun bool
+	// SystemProxy points the OS proxy settings at the local proxy while the
+	// core runs, and restores them afterwards.
+	SystemProxy bool
+}
+
+func (o RunOptions) validate() error {
+	if o.Tun && o.SystemProxy {
+		return errors.New("--tun and --system-proxy are alternatives: TUN already captures all traffic")
+	}
+	return nil
 }
 
 // Prepared is a compiled and validated configuration ready to run.
@@ -386,6 +400,7 @@ type Prepared struct {
 	Output      *compile.Output
 	ListenAddr  string
 	ListenPort  int
+	Tun         bool
 	Warnings    []string
 }
 
@@ -430,6 +445,7 @@ func (s *Service) compileFor(p *storage.Profile, st *storage.State, opts RunOpti
 		ControllerAddr:   fmt.Sprintf("127.0.0.1:%d", ctlPort),
 		ControllerSecret: secret,
 		Selected:         selected,
+		Tun:              opts.Tun,
 	})
 	return out, warnings, err
 }
@@ -444,6 +460,14 @@ func orStr(v, def string) string {
 // Prepare compiles the profile, writes the config into the run directory,
 // locates the core and validates the config with it.
 func (s *Service) Prepare(ctx context.Context, opts RunOptions) (*Prepared, error) {
+	if err := opts.validate(); err != nil {
+		return nil, err
+	}
+	if opts.Tun {
+		if err := checkTunPrivileges(); err != nil {
+			return nil, err
+		}
+	}
 	p, err := s.Profile(opts.Profile)
 	if err != nil {
 		return nil, err
@@ -458,6 +482,7 @@ func (s *Service) Prepare(ctx context.Context, opts RunOptions) (*Prepared, erro
 		}
 	}
 	st.Active = p.Name
+	st.Tun = opts.Tun
 	st.ListenPort = orInt(opts.ListenPort, orInt(st.ListenPort, DefaultListenPort))
 	st.ControllerPort = orInt(opts.ControllerPort, orInt(st.ControllerPort, DefaultControllerPort))
 
@@ -493,6 +518,7 @@ func (s *Service) Prepare(ctx context.Context, opts RunOptions) (*Prepared, erro
 		Output:      out,
 		ListenAddr:  orStr(opts.ListenAddr, DefaultListenAddr),
 		ListenPort:  st.ListenPort,
+		Tun:         opts.Tun,
 		Warnings:    warnings,
 	}, nil
 }
@@ -507,6 +533,7 @@ func (s *Service) Start(ctx context.Context, opts RunOptions) (*Prepared, int, e
 	} else if run != nil {
 		return nil, 0, fmt.Errorf("%w (pid %d)", ErrAlreadyRunning, run.PID)
 	}
+	s.cleanupStaleSystemProxy()
 	prep, err := s.Prepare(ctx, opts)
 	if err != nil {
 		return nil, 0, err
@@ -514,6 +541,12 @@ func (s *Service) Start(ctx context.Context, opts RunOptions) (*Prepared, int, e
 	pid, err := prep.Core.Start(prep.ConfigPath, s.Store.LogPath(), s.Store.PIDPath())
 	if err != nil {
 		return nil, 0, err
+	}
+	if opts.SystemProxy {
+		if err := s.EnableSystemProxy(prep.ListenAddr, prep.ListenPort); err != nil {
+			_, _ = s.Stop()
+			return nil, 0, fmt.Errorf("could not set the system proxy (core stopped again): %w", err)
+		}
 	}
 	return prep, pid, nil
 }
@@ -525,9 +558,16 @@ func (s *Service) Run(ctx context.Context, opts RunOptions, prepared func(*Prepa
 	} else if run != nil {
 		return fmt.Errorf("%w (pid %d)", ErrAlreadyRunning, run.PID)
 	}
+	s.cleanupStaleSystemProxy()
 	prep, err := s.Prepare(ctx, opts)
 	if err != nil {
 		return err
+	}
+	if opts.SystemProxy {
+		if err := s.EnableSystemProxy(prep.ListenAddr, prep.ListenPort); err != nil {
+			return fmt.Errorf("could not set the system proxy: %w", err)
+		}
+		defer func() { _, _ = s.RestoreSystemProxy() }()
 	}
 	if prepared != nil {
 		prepared(prep)
@@ -535,9 +575,15 @@ func (s *Service) Run(ctx context.Context, opts RunOptions, prepared func(*Prepa
 	return prep.Core.Run(ctx, prep.ConfigPath, stdout, stderr)
 }
 
-// Stop stops the background core; false means it was not running.
+// Stop stops the background core and restores the system proxy settings if
+// this tool had changed them; false means there was nothing to stop.
 func (s *Service) Stop() (bool, error) {
-	return runner.Stop(s.Store.PIDPath(), 10*time.Second)
+	stopped, err := runner.Stop(s.Store.PIDPath(), 10*time.Second)
+	restored, rerr := s.RestoreSystemProxy()
+	if err == nil && rerr != nil {
+		err = fmt.Errorf("restoring system proxy: %w", rerr)
+	}
+	return stopped || restored, err
 }
 
 // Status is a snapshot for display.
@@ -554,6 +600,9 @@ type Status struct {
 	Meta    *ir.Meta `json:"meta,omitempty"`
 	Nodes   int      `json:"nodes"`
 	LogPath string   `json:"log_path"`
+	// Tun and SystemProxy report how traffic is captured.
+	Tun         bool `json:"tun"`
+	SystemProxy bool `json:"system_proxy"`
 }
 
 // Status reports the current state.
@@ -567,6 +616,8 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 		ListenAddr: DefaultListenAddr,
 		ListenPort: orInt(st.ListenPort, DefaultListenPort),
 		LogPath:    s.Store.LogPath(),
+
+		SystemProxy: s.SystemProxyActive(),
 	}
 	if st.Active != "" {
 		if p, err := s.Store.LoadProfile(st.Active); err == nil {
@@ -581,6 +632,7 @@ func (s *Service) Status(ctx context.Context) (*Status, error) {
 	}
 	if run != nil {
 		out.Running, out.PID = true, run.PID
+		out.Tun = st.Tun
 		if st.Secret != "" {
 			if now, err := s.controller(st).Selected(ctx, compile.TagSelector); err == nil {
 				out.Current = now
@@ -604,4 +656,49 @@ func (s *Service) Logs(n int) (string, error) {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// InstallCore downloads sing-box (latest stable when version is empty) into
+// the data directory's bin folder after verifying its SHA-256 checksum, then
+// checks that it is a supported version.
+func (s *Service) InstallCore(ctx context.Context, version, sha256 string) (*coreinstall.Result, error) {
+	res, err := coreinstall.Install(ctx, coreinstall.Options{Version: version, SHA256: sha256, Dir: s.Store.BinDir()})
+	if err != nil {
+		return nil, err
+	}
+	core := &runner.SingBox{Binary: res.Path}
+	if _, err := core.EnsureSupported(ctx); err != nil {
+		return res, fmt.Errorf("installed %s but it is unusable: %w", res.Path, err)
+	}
+	return res, nil
+}
+
+// CoreInfo describes the sing-box that would be used.
+type CoreInfo struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+}
+
+// Core locates sing-box (explicit path, $PRIMARY_SINGBOX, data dir, PATH) and
+// reports its version.
+func (s *Service) Core(ctx context.Context, explicit string) (*CoreInfo, error) {
+	bin, err := runner.Locate(explicit, s.Store.BinDir())
+	if err != nil {
+		return nil, err
+	}
+	v, err := (&runner.SingBox{Binary: bin}).Version(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &CoreInfo{Path: bin, Version: v}, nil
+}
+
+// ExportPrimary returns the profile as a document of the project's own
+// subscription format.
+func (s *Service) ExportPrimary(profile string) ([]byte, error) {
+	p, err := s.Profile(profile)
+	if err != nil {
+		return nil, err
+	}
+	return adapters.MarshalPrimary(p.Subscription)
 }

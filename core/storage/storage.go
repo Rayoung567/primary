@@ -57,6 +57,8 @@ type State struct {
 	ListenPort     int    `json:"listen_port,omitempty"`
 	ControllerPort int    `json:"controller_port,omitempty"`
 	Secret         string `json:"secret,omitempty"` // controller secret
+	// Tun records whether the core was last prepared with TUN mode.
+	Tun bool `json:"tun,omitempty"`
 }
 
 // Store is a data directory.

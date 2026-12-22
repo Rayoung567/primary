@@ -9,6 +9,34 @@ use std::path::Path;
 /// end recognises this text.
 pub const DENIED: &str = "administrator permission was not granted";
 
+/// Exit code of the Windows wrapper script when UAC was refused
+/// (`ERROR_CANCELLED`). Used instead of the error text, which is localised.
+pub const WIN_DENIED_CODE: i32 = 1223;
+
+/// Exit code of the wrapper script when the elevated process did not finish
+/// within [`WIN_WAIT_MS`] (`ERROR_TIMEOUT`).
+pub const WIN_TIMEOUT_CODE: i32 = 1460;
+
+/// How long the Windows wrapper waits for the elevated process itself. The
+/// UAC dialog is not part of this: `Start-Process` returns only after it was
+/// answered.
+pub const WIN_WAIT_MS: u32 = 180_000;
+
+/// PowerShell run by `powershell.exe -Command` on Windows. It deliberately
+/// avoids `Start-Process -Wait`: Windows PowerShell 5.1 then also waits for
+/// every descendant of the elevated process, and `primary start --tun` leaves
+/// sing-box (and the watcher) running as descendants, so it would never
+/// return. Waiting on the process handle returns as soon as that one process
+/// exits. No double quotes here: the script travels on a command line.
+const WIN_SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+try { $p = Start-Process -FilePath @PROGRAM@ -ArgumentList @ARGS@ -Verb RunAs -WindowStyle Hidden -PassThru } \
+catch { $e = $_.Exception; \
+while ($e) { if (($e -is [System.ComponentModel.Win32Exception]) -and ($e.NativeErrorCode -eq @DENIED@)) { exit @DENIED@ }; $e = $e.InnerException }; \
+[Console]::Error.WriteLine('error: ' + $_.Exception.Message); exit 1 }; \
+$null = $p.Handle; \
+if (-not $p.WaitForExit(@WAIT@)) { [Console]::Error.WriteLine('error: the elevated process did not finish in time'); exit @TIMEOUT@ }; \
+exit $p.ExitCode";
+
 /// Environment variable naming a command to put in front of the program
 /// instead of the platform's own mechanism (Linux / macOS), e.g. `sudo -n`.
 /// Meant for development and automated tests.
@@ -109,11 +137,12 @@ pub fn plan(
                 .map(|a| win_arg(a))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let script = format!(
-                "$p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
-                ps_quote(&prog),
-                ps_quote(&arg_list)
-            );
+            let script = WIN_SCRIPT
+                .replace("@PROGRAM@", &ps_quote(&prog))
+                .replace("@ARGS@", &ps_quote(&arg_list))
+                .replace("@DENIED@", &WIN_DENIED_CODE.to_string())
+                .replace("@WAIT@", &WIN_WAIT_MS.to_string())
+                .replace("@TIMEOUT@", &WIN_TIMEOUT_CODE.to_string());
             Ok(Plan {
                 program: "powershell.exe".into(),
                 args: vec![
@@ -137,7 +166,9 @@ pub fn is_denied(os: Os, code: Option<i32>, stderr: &str) -> bool {
         Os::Linux => matches!(code, Some(126) | Some(127)),
         Os::Darwin => lower.contains("user canceled") || lower.contains("(-128)"),
         Os::Windows => {
-            lower.contains("canceled by the user") || lower.contains("cancelled by the user")
+            code == Some(WIN_DENIED_CODE)
+                || lower.contains("canceled by the user")
+                || lower.contains("cancelled by the user")
         }
     }
 }
@@ -269,6 +300,22 @@ mod tests {
     }
 
     #[test]
+    fn windows_script_does_not_wait_for_descendants() {
+        let p = plan(Os::Windows, None, &abs(), &args(&["start", "--tun"])).unwrap();
+        let script = p.args.last().unwrap();
+        assert!(!script.contains("-Wait"), "-Wait blocks on sing-box");
+        assert!(script.contains("-PassThru"));
+        assert!(script.contains("$p.WaitForExit(180000)"));
+        assert!(
+            !WIN_SCRIPT.contains('"'),
+            "double quotes break the command line"
+        );
+        assert!(!script.contains('@'), "unfilled placeholder: {script}");
+        assert!(script.contains("exit 1223"));
+        assert!(script.contains("exit 1460"));
+    }
+
+    #[test]
     fn denial_detection() {
         assert!(is_denied(Os::Linux, Some(126), ""));
         assert!(is_denied(Os::Linux, Some(127), ""));
@@ -284,6 +331,8 @@ mod tests {
             "The operation was canceled by the user."
         ));
         assert!(!is_denied(Os::Windows, Some(1), "something else"));
+        assert!(is_denied(Os::Windows, Some(WIN_DENIED_CODE), ""));
+        assert!(!is_denied(Os::Windows, Some(WIN_TIMEOUT_CODE), ""));
     }
 
     #[cfg(unix)]
@@ -308,5 +357,32 @@ mod tests {
             "fine"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The regression: an elevated child that leaves a long-running
+    /// descendant behind (like `primary start --tun` leaves sing-box) must not
+    /// keep `run` waiting. GitHub's Windows runners are administrators with UAC
+    /// off, so `-Verb RunAs` succeeds there without a dialog.
+    #[cfg(windows)]
+    #[test]
+    fn run_returns_while_an_elevated_descendant_keeps_running() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let ps = PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let started = std::time::Instant::now();
+        let err = run(
+            &ps,
+            &args(&[
+                "-NoProfile",
+                "-Command",
+                "Start-Process ping -ArgumentList '-n 40 127.0.0.1' -WindowStyle Hidden; exit 3",
+            ]),
+        )
+        .unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(25),
+            "run waited for the descendant: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(err, "primary exited with status 3");
     }
 }
